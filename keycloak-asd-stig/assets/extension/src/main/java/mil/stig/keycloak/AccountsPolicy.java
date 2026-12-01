@@ -279,14 +279,18 @@ final class AccountsPolicy {
         return out.size() <= STATUS_MAX ? new java.util.ArrayList<>(out) : null;
     }
     /** One account's status as the portal sees it: the id and username it already shows, booleans, and a session
-     *  count - never an identifier (no card number, no e-mail address, no provider id), never a secret. */
+     *  count - never an identifier (no card number, no e-mail address, no provider id), never a secret.
+     *  `canSignInWithoutCard` is the card rules' own view (canSignInOtherwise: a password, a non-blank Entra binding, or
+     *  an identity-provider link), so a portal can follow the unlink/replace card-only rule exactly; `entraLinked` still
+     *  means a federated link only. */
     static java.util.Map<String, Object> statusView(String id, String username, boolean enabled, boolean locked, boolean passwordSet,
                                                     boolean otpEnrolled, boolean cardBound, boolean cardPending,
-                                                    boolean entraLinked, long activeSessions) {
+                                                    boolean entraLinked, boolean canSignInWithoutCard, long activeSessions) {
         java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
         m.put("id", id); m.put("username", username);
         m.put("enabled", enabled); m.put("locked", locked); m.put("passwordSet", passwordSet); m.put("otpEnrolled", otpEnrolled);
         m.put("cardBound", cardBound); m.put("cardPending", cardPending); m.put("entraLinked", entraLinked);
+        m.put("canSignInWithoutCard", canSignInWithoutCard);
         m.put("activeSessions", activeSessions);
         return m;
     }
