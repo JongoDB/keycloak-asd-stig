@@ -108,6 +108,11 @@ public final class AccountAdminOpsTest {
         t("provider tie: a pending provider invite", AccountsPolicy.providerTied(false, false, true, false), true);
         t("provider tie: a pending card", AccountsPolicy.providerTied(false, false, false, true), true);
 
+        // "in use" for the e-mail rule: ANY stored credential (as setup-email judges it: password, OTP, WebAuthn...) or a bound card
+        t("in use: nothing stored, no card", AccountsPolicy.accountInUse(false, false), false);
+        t("in use: any stored credential", AccountsPolicy.accountInUse(true, false), true);
+        t("in use: a bound card (a card-only account)", AccountsPolicy.accountInUse(false, true), true);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }
