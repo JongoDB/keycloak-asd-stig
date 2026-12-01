@@ -18,7 +18,7 @@ t("a member without the role is removed", f([U("norole")]), ["norole"])
 t("a disabled member is removed", f([U("ok", False)]), ["ok"])
 t("the group's path", m.account_ops_path("app-a"), "/operators/app-a-account-ops")
 t("account-ops operations are offered to onboarding clients", {"unlink-cac", "replace-cac"} <= set(m.ONBOARDING_PORTAL_OPS), True)
-# a pending REPLACE request ("<ms> replace") is a live link request, not an expired one (Checker B1 on PR #32)
+# a pending REPLACE request ("<ms> replace") is a live link request, not an expired one
 now_ = 1_800_000_000_000
 def links(v):
     real = m.paged

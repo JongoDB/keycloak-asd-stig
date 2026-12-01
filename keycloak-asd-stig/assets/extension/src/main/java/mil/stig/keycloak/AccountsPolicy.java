@@ -123,17 +123,20 @@ final class AccountsPolicy {
             return "the card presented is the one the account already holds";
         return presentRefusal(expected, identity, null, boundElsewhere, reservedElsewhere, link);
     }
-    static boolean canSignInOtherwise(boolean hasPassword, String entraOid, boolean idpLink) { return hasPassword || entraOid != null || idpLink; }   // stub (red)
+    /** The account can sign in without a card: a password, an Entra binding (a non-blank object id), or an identity
+     *  provider link. A blank attribute is no binding. */
+    static boolean canSignInOtherwise(boolean hasPassword, String entraOid, boolean idpLink) {
+        return hasPassword || (entraOid != null && !entraOid.isBlank()) || idpLink;
+    }
     /** Why a REPLACE request must not bind now (null: the other rules decide): an account that has become an IdP
      *  administrator since the request was made is refused, whichever card was named - an administrator's card is
      *  changed by the IdP's operators only. */
     static String replaceBindRefusal(boolean replace, boolean idpAdministratorNow) {
         return replace && idpAdministratorNow ? "the account is now an IdP administrator: its card is changed by the IdP's operators only" : null;
     }
-    /** Why an application page must not unlink this account's card (null: it may): it holds a card or a pending
-     *  request to clear, and it is not an IdP administrator (whose card is for the IdP's operators alone). */
-    /** As below, and: removing the card of an account that has no other way to sign in (no password, no identity
-     *  provider link) would leave it unable to sign in at all - refused; replace the card, or disable the account. */
+    /** Why an application page must not unlink this account's card (null: it may): as the three-argument rule, and
+     *  removing the card of an account that has no other way to sign in (canSignInOtherwise) would leave it unable to
+     *  sign in at all - refused; replace the card, or disable the account. */
     static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator, boolean canSignInOtherwise) {
         String why = portalUnlinkRefusal(hasCard, liveRequest, idpAdministrator);
         if (why != null) return why;
@@ -297,8 +300,9 @@ final class AccountsPolicy {
         if (!ops.contains(op)) return "the client's " + AdminApiStepUp.OPS_ATTR + " does not list " + op;
         return null;
     }
-    /** Why a link request from the portal must not be written (null: it may). The portal never binds a card directly
-     *  and never replaces one: those stay with the IdP's operators (idp-admin.py link-cac --replace / --bind-edipi). */
+    /** Why a link request from the portal must not be written (null: it may). A link request never binds a card
+     *  directly and never over the account's card: replacing one is replace-cac (portalReplaceRefusal), and a direct
+     *  bind stays with the IdP's operators (idp-admin.py link-cac --bind-edipi). */
     static String portalLinkRefusal(boolean enabled, String currentCard, boolean liveLinkRequest, boolean liveInviteCard,
                                     boolean canSignIn) {
         if (!enabled) return "the account is disabled";
