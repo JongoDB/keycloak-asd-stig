@@ -245,8 +245,8 @@ and a `STIG-ACCOUNTS <op>` audit line. No answer carries an identifier beyond th
 
 `/operators/<app>-account-ops` (created by `idp-admin.py roles-setup` for every application with a `userManagerRole`)
 lets its members use exactly `reset-otp`, `reset-password`, `unlock`, `logout`, `link-cac`, `unlink-cac`, `replace-cac`
-and `status`, on accounts whose every group is in `/<app>/...`. Never on an IdP administrator, a `/roles` member or
-another account operator, and never `create`, `setup-email`, `membership` or `disable` (those stay with the user
+and `status`, on accounts whose every group is in `/<app>/...`. Never on an IdP administrator, a `/roles` member,
+another account operator, or one of the application's own administrators (an account holding its manager role), and never `create`, `setup-email`, `membership` or `disable` (those stay with the user
 managers). A member holds no realm-management role and is not an IdP administrator: no promotion, no credential reset.
 
 - **Why a group of its own:** `/<app>/...` is the application's delegate's to write. If membership there (for example
@@ -256,9 +256,14 @@ managers). A member holds no realm-management role and is not an IdP administrat
   reserved: no application or delegate may be configured with those ids.
 - **Granted by an operator only:** `idp-admin.py account-ops-grant <user> <app>` (refused unless the account holds
   `<app>:<userManagerRole>`, is enabled and is not an administrator); `account-ops-revoke <user> <app>`.
+- **The role is re-checked at every call:** `roles-setup` writes `stig.account-ops.requires = <client>:<ROLE>` (the
+  application's manager role) on `/operators/<app>-account-ops`, and stig-accounts honours the membership only while
+  the caller holds that role. Losing it ends the authority at once; a group without the attribute grants nothing. After
+  installing an image with this check, run `roles-setup` so the attribute exists.
 - **The guard, every run:** a member who became an administrator, was disabled, or no longer holds the app's role is
   reported (`STIG-ACCOUNT-OPS-VIOLATION`) and, with `--fix`, removed; so is any member of an `/operators/*` group whose
-  application is no longer configured.
+  application is no longer configured. It also reports, without changing it, any fine-grained permission over ALL
+  groups or ALL users that a policy other than the administrators-only one holds.
 - **Audit:** every call's `STIG-ACCOUNTS` line names the caller as `<user> (account-ops <app>)`.
 
 ### A person links their own card (self-service, off by default)

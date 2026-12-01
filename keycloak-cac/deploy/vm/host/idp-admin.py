@@ -1021,6 +1021,28 @@ ACCOUNT_OPS_SUFFIX = "-account-ops"
 def account_ops_path(app):
     return "%s/%s%s" % (OPERATORS_ROOT, app, ACCOUNT_OPS_SUFFIX)
 
+ACCOUNT_OPS_REQUIRES = "stig.account-ops.requires"
+
+def account_ops_requires(app):
+    """The role an operator of `app` must hold, as the extension reads it from the group: "<client>:<ROLE>"."""
+    return "%s:%s" % (app, APP_USER_MANAGERS[app])
+
+def all_scope_permission_findings(perms):
+    """Names of fine-grained permissions over ALL groups or ALL users (no resources, or the type's own all-resources
+    entry) that a policy other than the administrators-only one holds: such a permission also covers /operators and
+    every account. Pure over `perms`: [{"name", "resourceType", "resources": [names], "policies": [names]}]."""
+    out = []
+    for p_ in perms:
+        rtype = p_.get("resourceType")
+        if rtype not in ("Groups", "Users"):
+            continue
+        res = p_.get("resources") or []
+        if res and rtype not in res:
+            continue
+        if any(pol != ADMIN_POLICY for pol in p_.get("policies") or []):
+            out.append(p_["name"])
+    return out
+
 def account_ops_members(kc, app):
     g = group_by_path(kc, account_ops_path(app))
     return (g, list(paged(kc, "/groups/%s/members" % g["id"]))) if g else (None, [])
@@ -1048,11 +1070,17 @@ def fgap_operators_writers(kc):
     if root:
         ids.add(root["id"])
         ids.update(c["id"] for c in paged(kc, "/groups/%s/children" % root["id"]))
-    bad = []
+    bad, shapes = [], []
     for perm in kc.api("GET", base + "/permission?max=1000") or []:
         res = kc.api("GET", base + "/policy/%s/resources" % perm["id"], ok404=True) or []
         if any(r.get("name") in ids or any(i in (r.get("name") or "") for i in ids) for r in res):
             bad.append(perm["name"])
+        full = kc.api("GET", base + "/permission/scope/%s" % perm["id"], ok404=True) or perm
+        pols = kc.api("GET", base + "/policy/%s/associatedPolicies" % perm["id"], ok404=True) or []
+        shapes.append({"name": perm["name"], "resourceType": full.get("resourceType"),
+                       "resources": [r.get("name") for r in res], "policies": [x.get("name") for x in pols]})
+    bad += ["%s (over ALL %s)" % (n, next(x["resourceType"] for x in shapes if x["name"] == n).lower())
+            for n in all_scope_permission_findings(shapes) if n not in bad]
     return bad
 
 def account_ops_guard(kc, fix):
@@ -1128,7 +1156,11 @@ def cmd_roles_setup(a):
     for name, roles in ROLE_GROUPS.items():
         set_group_client_roles(kc, ensure_group(kc, "/roles/" + name), "realm-management", roles)
     for app in sorted(APP_USER_MANAGERS):                     # account operators: no role of any kind on the group itself
-        ensure_group(kc, account_ops_path(app))
+        g = ensure_group(kc, account_ops_path(app))
+        if (g.get("attributes") or {}).get(ACCOUNT_OPS_REQUIRES) != [account_ops_requires(app)]:
+            g = kc.api("GET", "/groups/%s" % g["id"])        # the role the extension re-checks at every call
+            kc.api("PUT", "/groups/%s" % g["id"], dict(g, attributes=dict(g.get("attributes") or {},
+                                                                           **{ACCOUNT_OPS_REQUIRES: [account_ops_requires(app)]})))
     up = kc.api("GET", "/users/profile")
     want = {"name": CREATED_BY, "displayName": "Created by a delegate (stig-accounts)", "permissions": {"view": ["admin"], "edit": ["admin"]},
             "multivalued": False, "validations": {"length": {"max": "255"}, "cac-identity-guard": {"unique": "false"}}, "annotations": {}}

@@ -35,6 +35,19 @@ ex, pe = links("%d replace" % (now_ - 8 * 86_400_000))
 t("an eight-day-old replace request is expired", (len(ex), len(pe)), (1, 0))
 ex, pe = links("%d bogus" % (now_ - 86_400_000))
 t("an unknown suffix is unreadable (expired)", (len(ex), len(pe)), (1, 0))
+# roles-setup records the role an operator must hold on the group; the extension checks it per call
+t("the requires attribute of an app's account-ops group", m.account_ops_requires("app-b"), "app-b:%s" % m.APP_USER_MANAGERS.get("app-b"))
+# the guard: a permission over ALL groups or ALL users held by a non-administrator policy is a finding
+P = lambda name, rtype, res, pols: {"name": name, "resourceType": rtype, "resources": res, "policies": pols}
+perms = [
+    P("all groups, a delegate", "Groups", [], ["delegates of /app-b"]),
+    P("all users via the type entry, a delegate", "Users", ["Users"], ["delegates of /app-b"]),
+    P("all groups, administrators only", "Groups", [], [m.ADMIN_POLICY]),
+    P("named groups, a delegate", "Groups", ["6f1d2c3b-4a59-4e68-8b7a-1c2d3e4f5a6b"], ["delegates of /app-b"]),
+    P("a client permission", "Clients", [], ["delegates of /app-b"]),
+]
+t("guard: all-groups / all-users permissions held by non-administrators are findings",
+  sorted(m.all_scope_permission_findings(perms)), ["all groups, a delegate", "all users via the type entry, a delegate"])
 import json, subprocess, tempfile
 base = json.load(open(os.environ["IDP_ADMIN_CONFIG"]))
 def loads_with(app_id):

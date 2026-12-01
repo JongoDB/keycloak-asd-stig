@@ -132,7 +132,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         if (caller != null && need != null && caller.hasRole(need)) return new Accounts(session, realm, auth, adminEvent, null);
         // Not a user manager: an ACCOUNT OPERATOR (/operators/<app>-account-ops, granted by the IdP's operators only) may
         // use the account-help operations on accounts in that application's tree, and nothing else.
-        java.util.Set<String> apps = caller == null ? java.util.Set.of() : accountOpsApps(caller);
+        java.util.Set<String> apps = caller == null ? java.util.Set.of() : accountOpsApps(realm, caller);
         if (!apps.isEmpty() && !StigAdministrators.isAdministrator(realm, caller))
             return new Accounts(session, realm, auth, adminEvent, java.util.Set.copyOf(apps));
         LOG.warnf("STIG-ACCOUNTS-REFUSED realm=%s caller=%s: not an IdP user manager (no realm-management %s) and not an account operator",
@@ -148,9 +148,34 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
     }
 
     /** The applications whose account operator the user is (direct membership of /operators/<app>-account-ops). */
-    static java.util.Set<String> accountOpsApps(UserModel u) {
-        return u.getGroupsStream().map(g -> AccountsPolicy.accountOpsApp(pathOf(g))).filter(java.util.Objects::nonNull)
-                .collect(Collectors.toSet());
+    static java.util.Set<String> accountOpsApps(RealmModel realm, UserModel u) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        u.getGroupsStream().forEach(g -> {
+            String app = AccountsPolicy.accountOpsApp(pathOf(g));
+            // ... and only while the caller still holds the role the group names (re-checked at every call)
+            if (app != null && AccountsPolicy.accountOpsGrants(g.getFirstAttribute(AccountsPolicy.ACCOUNT_OPS_REQUIRES), app,
+                    (client, role) -> holdsClientRole(realm, u, client, role)))
+                out.add(app);
+        });
+        return out;
+    }
+
+    /** The user holds `role` of client `clientId` effectively (directly, through a composite, or through a group). */
+    static boolean holdsClientRole(RealmModel realm, UserModel u, String clientId, String role) {
+        ClientModel c = realm.getClientByClientId(clientId);
+        org.keycloak.models.RoleModel r = c == null ? null : c.getRole(role);
+        return r != null && u.hasRole(r);
+    }
+
+    /** Whether the account holds the manager role an /operators/<app>-account-ops group names, for any of `apps`. */
+    static boolean holdsAppManagerRole(KeycloakSession session, RealmModel realm, UserModel u, java.util.Set<String> apps) {
+        for (String app : apps) {
+            GroupModel g = KeycloakModelUtils.findGroupByPath(session, realm, "/" + AccountsPolicy.OPERATORS_TREE + "/" + app + AccountsPolicy.ACCOUNT_OPS_SUFFIX);
+            String req = g == null ? null : g.getFirstAttribute(AccountsPolicy.ACCOUNT_OPS_REQUIRES);
+            int i = req == null ? -1 : req.indexOf(':');
+            if (i > 0 && holdsClientRole(realm, u, req.substring(0, i).trim(), req.substring(i + 1).trim())) return true;
+        }
+        return false;
     }
 
     /** Every method and path: 403. */
@@ -206,7 +231,8 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             if (opsApps != null) {
                 String why = AccountsPolicy.accountOpsRefusal(op, opsApps,
                         u.getGroupsStream().map(StigAccountsResourceProviderFactory::pathOf).collect(Collectors.toList()),
-                        StigAdministrators.isAdministrator(realm, u) || PresentCardRequiredAction.idpAdministrator(realm, u));
+                        StigAdministrators.isAdministrator(realm, u) || PresentCardRequiredAction.idpAdministrator(realm, u),
+                        holdsAppManagerRole(session, realm, u, opsApps));
                 if (why != null) { refused(op, "account " + u.getUsername() + ": " + why); return null; }
                 return u;
             }
