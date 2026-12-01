@@ -25,6 +25,8 @@ public final class RateLimitTest {
         t("negative refused", AccountsPolicy.classroomUntil(-5, NOW), null);
         // a stored value that would run past 4 hours from now is read as capped (a hand-edited group attribute)
         t("a stored time beyond 4 h is capped", AccountsPolicy.rateLimit(100, NOW + 10 * 60 * MIN, NOW), 100);
+        t("a stored end more than 4 h ahead reads as not active (the state shown to the app)",
+                AccountsPolicy.classroomActiveUntil(String.valueOf(NOW + 10 * 60 * MIN), NOW), null);
         t("a stored value that is not a number: the base", AccountsPolicy.classroomActiveUntil("soon", NOW), null);
         t("a stored number: read", AccountsPolicy.classroomActiveUntil(String.valueOf(NOW + MIN), NOW), NOW + MIN);
         // the classroom switch through the admin-API guard: a listed write (POST) and its state (GET), off unless listed
