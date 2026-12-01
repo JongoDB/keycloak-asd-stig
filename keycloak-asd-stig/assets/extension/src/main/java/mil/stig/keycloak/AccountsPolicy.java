@@ -136,12 +136,13 @@ final class AccountsPolicy {
     }
     /** Why an application page must not unlink this account's card (null: it may): as the three-argument rule, and
      *  removing the card of an account that has no other way to sign in (canSignInOtherwise) would leave it unable to
-     *  sign in at all - refused; replace the card, or disable the account. */
+     *  sign in at all - refused. Replacing it is for the IdP's operators (link-cac --replace --bind-edipi
+     *  --confirm-direct-bind): replace-cac cannot, since the holder cannot sign in to present a new card. */
     static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator, boolean canSignInOtherwise) {
         String why = portalUnlinkRefusal(hasCard, liveRequest, idpAdministrator);
         if (why != null) return why;
         if (hasCard && !canSignInOtherwise)
-            return "the account signs in only with this card: removing it would leave no way to sign in (replace the card, or disable the account)";
+            return "the account signs in only with this card: removing it would leave no way to sign in (ask the IdP's operators to replace the card, or disable the account)";
         return null;
     }
     static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator) {

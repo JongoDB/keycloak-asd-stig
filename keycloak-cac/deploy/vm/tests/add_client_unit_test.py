@@ -279,9 +279,17 @@ try:
           ex and "NOT written" in ex and open(hp, "rb").read() == raw(c2), (ex or "")[:70])
     kc.freeze = False
 
+    # kcstig's client_rep stamps the add-client marker on what it renders; a live client NOBODY
+    # manages carries none, so the "unmanaged" seeds below strip it (without this the
+    # nine adoption cases saw "already managed by add-client" and failed)
+    def unmarked(rep_, owner=True):
+        """`owner=False`: a pre-existing client also has no owner recorded (add-client records the first one)."""
+        drop = {M.MANAGED_ATTR} | (set() if owner else {"stig.owner", "stig.owner-contact"})
+        r_ = dict(rep_); r_["attributes"] = {k: v for k, v in (rep_.get("attributes") or {}).items() if k not in drop}
+        return r_
     # an existing live client nobody manages by file is never taken over
     kc2, d2 = FakeKC(), fresh_dir()
-    kc2._new(dict(M.desired_client(KS, P, GOOD)[0]))
+    kc2._new(unmarked(M.desired_client(KS, P, GOOD)[0]))
     _, out, ex = run(M.add_client, kc2, raw(GOOD), args())
     check("refused: a live client with no host file and no marker (not taken over)", ex and "not taken over" in ex and not os.listdir(d2))
 
@@ -291,7 +299,7 @@ try:
     for adoptee, ok_adopt in (("app-b", True), ("zz-other", False)):
         kc6, d6 = FakeKC(), fresh_dir()
         cx = dict(GOOD, client_id=adoptee)
-        kc6._new(dict(M.desired_client(KS, P, cx)[0])); open(os.path.join(d6, adoptee + ".json"), "wb").write(raw(cx))
+        kc6._new(unmarked(M.desired_client(KS, P, cx)[0])); open(os.path.join(d6, adoptee + ".json"), "wb").write(raw(cx))
         _, out, ex = run(M.add_client, kc6, raw(cx), args(file=adoptee + ".json"))
         check("refused: %s exists live without the add-client marker (no --adopt)" % adoptee, ex and "not created by add-client" in ex, (ex or "")[:60])
         _, out, ex = run(M.add_client, kc6, raw(cx), args(file=adoptee + ".json", adopt=adoptee))
@@ -302,7 +310,14 @@ try:
             _, out, ex = run(M.add_client, kc6, raw(cx), args(file=adoptee + ".json", update=adoptee))
             check("after adoption a re-run with --update is accepted and idempotent", not ex and "already matches" in out)
         else:
-            check("refused: --adopt of a client outside the adoptable list", ex and "only app-b" in ex, (ex or "")[:60])
+            check("refused: --adopt of a client outside the adoptable list", ex and "can be adopted" in ex
+                  and "only %s can be adopted" % ", ".join(M.ADOPTABLE) in ex and adoptee not in M.ADOPTABLE, (ex or "")[:80])
+    # ... and a client that DOES carry the marker is already add-client's: --adopt is refused
+    kcM, dM = FakeKC(), fresh_dir()
+    cm = dict(GOOD, client_id="app-b")
+    kcM._new(dict(M.desired_client(KS, P, cm)[0])); open(os.path.join(dM, "app-b.json"), "wb").write(raw(cm))
+    _, out, ex = run(M.add_client, kcM, raw(cm), args(file="app-b.json", adopt="app-b"))
+    check("refused: --adopt of a client that already carries the add-client marker", ex and "already managed by add-client" in ex, (ex or "")[:80])
     _, out, ex = run(M.add_client, kc, raw(c3), args(adopt="app-b"))
     check("refused: --adopt naming a different client than the file", ex and "does not name" in ex)
     # the same client_id in a second host file
@@ -357,7 +372,7 @@ try:
     drift, out, ex = run(M.check_clients, kc5)
     check("check-clients: a jwks/back-channel host that no longer resolves -> drift", any("does not resolve" in x for x in drift))
     M.RESOLVER = fake({"zz.example.mil": ["93.184.216.34"]})
-    kc5._new(dict(M.desired_client(KS, P, dict(GOOD, client_id="zz-unmanaged"))[0]))
+    kc5._new(unmarked(M.desired_client(KS, P, dict(GOOD, client_id="zz-unmanaged"))[0]))
     drift, out, ex = run(M.check_clients, kc5)
     check("check-clients: a live client with no file is reported as info, not drift", "info  zz-unmanaged" in out and drift == [])
     # ------------------------------------------------------------------ ownership (upstream review): owner, --update, --transfer
@@ -419,7 +434,7 @@ try:
     # the three pre-existing clients are adopted with owner ops-team
     kcJ, dJ = FakeKC(), fresh_dir()
     cj = dict(GOOD, client_id="app-b", owner="ops-team", owner_contact="op.admin@example.mil")
-    kcJ._new(dict(M.desired_client(KS, P, cj)[0])); open(os.path.join(dJ, "app-b.json"), "wb").write(raw(cj))
+    kcJ._new(unmarked(M.desired_client(KS, P, cj)[0], owner=False)); open(os.path.join(dJ, "app-b.json"), "wb").write(raw(cj))
     _, out, ex = run(M.add_client, kcJ, raw(cj), args(file="app-b.json", adopt="app-b", owner="ops-team",
                                                        owner_contact="op.admin@example.mil"))
     ADOPT_OUT = out
