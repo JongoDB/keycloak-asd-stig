@@ -100,6 +100,14 @@ public final class AccountAdminOpsTest {
         t("update: a name on a provider-linked account is fine",
                 AccountsPolicy.profileUpdateRefusal(java.util.Map.of("firstName", "Ann"), true, false) == null, true);
 
+        // what ties an account to a provider for the e-mail rule: any one of a binding, a federated link, a pending provider
+        // invite (bound by e-mail at the first provider sign-in) or a pending card
+        t("provider tie: none", AccountsPolicy.providerTied(false, false, false, false), false);
+        t("provider tie: an Entra binding", AccountsPolicy.providerTied(true, false, false, false), true);
+        t("provider tie: a federated link", AccountsPolicy.providerTied(false, true, false, false), true);
+        t("provider tie: a pending provider invite", AccountsPolicy.providerTied(false, false, true, false), true);
+        t("provider tie: a pending card", AccountsPolicy.providerTied(false, false, false, true), true);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }
