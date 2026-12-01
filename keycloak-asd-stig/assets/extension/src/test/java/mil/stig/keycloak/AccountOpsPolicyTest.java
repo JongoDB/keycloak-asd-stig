@@ -63,6 +63,18 @@ public final class AccountOpsPolicyTest {
                 ok(AccountsPolicy.accountOpsRefusal("unlock", L, plain, false, true)), false);
         t("allowed: the account does not", ok(AccountsPolicy.accountOpsRefusal("unlock", L, plain, false, false)), true);
 
+        // ---- off-limits: an administrator of ANY application (the role named on every account-ops group), not only the caller's
+        java.util.List<String> reqs = java.util.List.of("app-a:MANAGER", "app-b:ADMIN");
+        t("any app manager: holds app-b:ADMIN directly (the caller operates app-a)",
+                AccountsPolicy.anyAppManager(reqs, (c, r) -> c.equals("app-b") && r.equals("ADMIN")), true);
+        t("any app manager: holds app-a:MANAGER", AccountsPolicy.anyAppManager(reqs, (c, r) -> c.equals("app-a") && r.equals("MANAGER")), true);
+        t("any app manager: holds neither", AccountsPolicy.anyAppManager(reqs, (c, r) -> false), false);
+        t("any app manager: a malformed attribute names nobody", AccountsPolicy.anyAppManager(java.util.List.of("ADMIN"), (c, r) -> true), false);
+        t("any app manager: an empty client names nobody", AccountsPolicy.anyAppManager(java.util.List.of(":ADMIN"), (c, r) -> true), false);
+        t("any app manager: an empty role names nobody", AccountsPolicy.anyAppManager(java.util.List.of("app-b: "), (c, r) -> true), false);
+        t("any app manager: a null attribute is skipped",
+                AccountsPolicy.anyAppManager(java.util.Arrays.asList(null, "app-b:ADMIN"), (c, r) -> c.equals("app-b")), true);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }

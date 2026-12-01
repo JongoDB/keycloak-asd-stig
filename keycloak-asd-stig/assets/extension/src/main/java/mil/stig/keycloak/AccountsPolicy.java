@@ -280,6 +280,19 @@ final class AccountsPolicy {
         if (!client.equals(app) || role.isEmpty()) return false;
         return holdsClientRole.test(client, role);
     }
+    /** Whether the account holds the manager role named by ANY of the account-ops groups' ACCOUNT_OPS_REQUIRES values
+     *  ("<client>:<ROLE>"): an administrator of any application is off-limits to every account operator, not only to
+     *  its own application's. Null and malformed values name nobody. */
+    static boolean anyAppManager(java.util.List<String> requiresAttrs, java.util.function.BiPredicate<String, String> holdsClientRole) {
+        if (requiresAttrs == null) return false;
+        for (String req : requiresAttrs) {
+            int i = req == null ? -1 : req.indexOf(':');
+            if (i < 0) continue;                         // an empty client or role is caught below
+            String client = req.substring(0, i).trim(), role = req.substring(i + 1).trim();
+            if (!client.isEmpty() && !role.isEmpty() && holdsClientRole.test(client, role)) return true;
+        }
+        return false;
+    }
     /** As the four-argument rule, and: an account holding the application's manager role (one of its administrators)
      *  is helped by the IdP's user managers or operators only, never by an account operator. */
     static String accountOpsRefusal(String op, java.util.Set<String> callerApps, java.util.List<java.util.List<String>> targetGroups,

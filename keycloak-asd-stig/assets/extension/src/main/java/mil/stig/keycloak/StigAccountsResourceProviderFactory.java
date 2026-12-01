@@ -149,7 +149,6 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         return path;
     }
 
-    /** The applications whose account operator the user is (direct membership of /operators/<app>-account-ops). */
     /** Whether the account can sign in without its card, by the card rules' own definition
      *  ({@link AccountsPolicy#canSignInOtherwise(boolean, String, boolean)}): the ONE place that reads its inputs from
      *  Keycloak - a stored password credential, the Entra binding attribute, any federated identity link - so unlink-cac,
@@ -161,6 +160,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                 session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent());
     }
 
+    /** The applications whose account operator the user is (direct membership of /operators/<app>-account-ops). */
     static java.util.Set<String> accountOpsApps(RealmModel realm, UserModel u) {
         java.util.Set<String> out = new java.util.HashSet<>();
         u.getGroupsStream().forEach(g -> {
@@ -180,15 +180,16 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         return r != null && u.hasRole(r);
     }
 
-    /** Whether the account holds the manager role an /operators/<app>-account-ops group names, for any of `apps`. */
-    static boolean holdsAppManagerRole(KeycloakSession session, RealmModel realm, UserModel u, java.util.Set<String> apps) {
-        for (String app : apps) {
-            GroupModel g = KeycloakModelUtils.findGroupByPath(session, realm, "/" + AccountsPolicy.OPERATORS_TREE + "/" + app + AccountsPolicy.ACCOUNT_OPS_SUFFIX);
-            String req = g == null ? null : g.getFirstAttribute(AccountsPolicy.ACCOUNT_OPS_REQUIRES);
-            int i = req == null ? -1 : req.indexOf(':');
-            if (i > 0 && holdsClientRole(realm, u, req.substring(0, i).trim(), req.substring(i + 1).trim())) return true;
-        }
-        return false;
+    /** Whether the account administers ANY application: it holds the manager role named on any
+     *  /operators/<app>-account-ops group (not only the caller's applications'), so no operator can reset another
+     *  application's administrator who happens to sit in the operator's own tree. */
+    static boolean holdsAppManagerRole(KeycloakSession session, RealmModel realm, UserModel u) {
+        GroupModel root = KeycloakModelUtils.findGroupByPath(session, realm, "/" + AccountsPolicy.OPERATORS_TREE);
+        if (root == null) return false;
+        java.util.List<String> reqs = root.getSubGroupsStream()
+                .filter(g -> g.getName().endsWith(AccountsPolicy.ACCOUNT_OPS_SUFFIX))
+                .map(g -> g.getFirstAttribute(AccountsPolicy.ACCOUNT_OPS_REQUIRES)).collect(Collectors.toList());
+        return AccountsPolicy.anyAppManager(reqs, (client, role) -> holdsClientRole(realm, u, client, role));
     }
 
     /** Every method and path: 403. */
@@ -245,7 +246,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                 String why = AccountsPolicy.accountOpsRefusal(op, opsApps,
                         u.getGroupsStream().map(StigAccountsResourceProviderFactory::pathOf).collect(Collectors.toList()),
                         StigAdministrators.isAdministrator(realm, u) || PresentCardRequiredAction.idpAdministrator(realm, u),
-                        holdsAppManagerRole(session, realm, u, opsApps));
+                        holdsAppManagerRole(session, realm, u));
                 if (why != null) { refused(op, "account " + u.getUsername() + ": " + why); return null; }
                 return u;
             }
