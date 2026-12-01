@@ -750,7 +750,8 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
                     u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null,
                     ca != null && u.getFirstAttribute(ca + AccountsPolicy.PENDING_SUFFIX) != null);
-            boolean inUse = hasCredential(u, PasswordCredentialModel.TYPE) || hasCredential(u, OTPCredentialModel.TYPE);
+            boolean inUse = AccountsPolicy.accountInUse(u.credentialManager().getStoredCredentialsStream().findAny().isPresent(),
+                    ca != null && u.getFirstAttribute(ca) != null && !u.getFirstAttribute(ca).isBlank());
             String why = AccountsPolicy.profileUpdateRefusal(body, providerTied, inUse);
             if (why != null) return err(Response.Status.BAD_REQUEST, why);
             String first = body.containsKey("firstName") ? ((String) body.get("firstName")).trim() : null;

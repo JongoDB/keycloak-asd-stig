@@ -244,7 +244,9 @@ final class AccountsPolicy {
     static boolean providerTied(boolean binding, boolean federated, boolean pendingInvite, boolean pendingCard) {
         return binding || federated || pendingInvite || pendingCard;
     }
-    static boolean accountInUse(boolean anyStoredCredential, boolean cardBound) { return anyStoredCredential; }   // stub (red)
+    /** Whether an account is in use for the e-mail rule: ANY stored credential (as setup-email judges it - password, OTP,
+     *  WebAuthn ...) or a bound card (a card-only account signs in with no stored credential at all). */
+    static boolean accountInUse(boolean anyStoredCredential, boolean cardBound) { return anyStoredCredential || cardBound; }
     /** The fields update-profile may change. The username is immutable (it is the account's identity everywhere). */
     static final java.util.Set<String> PROFILE_FIELDS = java.util.Set.of("firstName", "lastName", "email");
     /** Why a profile update is refused, or null: only PROFILE_FIELDS, at least one, each a string that passes create's own
