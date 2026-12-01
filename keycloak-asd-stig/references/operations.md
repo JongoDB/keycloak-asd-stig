@@ -133,6 +133,8 @@ allowlist of domains:
 
 - Value: a comma list. `.mil` matches any domain ending in `.mil`; `example.org` matches exactly that domain, not
   its subdomains. Example: `.mil,example.org`.
+- **`*` on its own: any address** that has a domain. Use it when another step decides who gets an account, for example
+  an approval in the application. `*` mixed with other entries (`*,.mil`) is malformed, so nothing is allowed.
 - **Unset on both: `.mil` only.** Every other organization's domain must be configured explicitly.
 - **Set but with no entries, or with any malformed entry** (`*.mil`, `@example.org`, `x .org`): **no domain is
   allowed**. The endpoint fails closed and refuses every creation with "e-mail domain not allowed for this caller".
