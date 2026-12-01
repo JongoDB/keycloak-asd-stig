@@ -18,6 +18,23 @@ t("a member without the role is removed", f([U("norole")]), ["norole"])
 t("a disabled member is removed", f([U("ok", False)]), ["ok"])
 t("the group's path", m.account_ops_path("app-a"), "/operators/app-a-account-ops")
 t("account-ops operations are offered to onboarding clients", {"unlink-cac", "replace-cac"} <= set(m.ONBOARDING_PORTAL_OPS), True)
+# a pending REPLACE request ("<ms> replace") is a live link request, not an expired one (Checker B1 on PR #32)
+now_ = 1_800_000_000_000
+def links(v):
+    real = m.paged
+    m.paged = lambda kc, path, page=100: [{"username": "u.x", "attributes": {m.CARD_LINK: [v]}}]
+    try:
+        return m.card_links(None, now_)
+    finally:
+        m.paged = real
+ex, pe = links("%d replace" % (now_ - 86_400_000))
+t("a day-old '<ms> replace' request is PENDING, not expired", (len(ex), len(pe)), (0, 1))
+ex, pe = links("%d admin" % (now_ - 86_400_000))
+t("a day-old '<ms> admin' request is still pending", (len(ex), len(pe)), (0, 1))
+ex, pe = links("%d replace" % (now_ - 8 * 86_400_000))
+t("an eight-day-old replace request is expired", (len(ex), len(pe)), (1, 0))
+ex, pe = links("%d bogus" % (now_ - 86_400_000))
+t("an unknown suffix is unreadable (expired)", (len(ex), len(pe)), (1, 0))
 import json, subprocess, tempfile
 base = json.load(open(os.environ["IDP_ADMIN_CONFIG"]))
 def loads_with(app_id):
