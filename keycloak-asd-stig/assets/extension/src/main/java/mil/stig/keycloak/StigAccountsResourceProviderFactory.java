@@ -833,6 +833,9 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     hasCredential(u, PasswordCredentialModel.TYPE), hasCredential(u, OTPCredentialModel.TYPE),
                     card != null && !card.isBlank(), PresentCardRequiredAction.request(session, realm, u, Time.currentTimeMillis()) != null,
                     session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
+                    AccountsPolicy.canSignInOtherwise(hasCredential(u, PasswordCredentialModel.TYPE),
+                            u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA),
+                            session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent()),
                     session.sessions().getUserSessionsStream(realm, u).count());
         }
 

@@ -68,10 +68,18 @@ public final class AccountsPolicyTest {
         for (int i = 0; i < 51; i++) many.add("id-" + i);
         t("status ids: 51 -> invalid", AccountsPolicy.statusIds(many) == null, true);
         t("status ids: 50 -> valid", AccountsPolicy.statusIds(many.subList(0, 50)) != null, true);
-        java.util.Map<String, Object> v = AccountsPolicy.statusView(U1, "jane.doe", true, false, true, true, true, false, false, 2);
-        t("status: exactly id, username, eight booleans and a count",
+        java.util.Map<String, Object> v = AccountsPolicy.statusView(U1, "jane.doe", true, false, true, true, true, false, false, true, 2);
+        t("status: exactly id, username, nine booleans and a count",
                 v.keySet().equals(new java.util.LinkedHashSet<>(java.util.List.of("id", "username", "enabled", "locked", "passwordSet",
-                        "otpEnrolled", "cardBound", "cardPending", "entraLinked", "activeSessions"))), true);
+                        "otpEnrolled", "cardBound", "cardPending", "entraLinked", "canSignInWithoutCard", "activeSessions"))), true);
+        // canSignInWithoutCard is the card rules' own view (canSignInOtherwise): an Entra BINDING counts even with no federated
+        // link yet, which entraLinked does not show -- so a portal can follow the IdP's card-only rule exactly
+        t("status: canSignInWithoutCard true for an Entra-bound account with no federated link",
+                Boolean.TRUE.equals(AccountsPolicy.statusView(U1, "x.y", true, false, false, false, true, false, false,
+                        AccountsPolicy.canSignInOtherwise(false, "1b2c3d4e-0000-0000-0000-000000000000", false), 0).get("canSignInWithoutCard")), true);
+        t("status: canSignInWithoutCard false for a card-only account",
+                Boolean.FALSE.equals(AccountsPolicy.statusView(U1, "x.y", true, false, false, false, true, false, false,
+                        AccountsPolicy.canSignInOtherwise(false, null, false), 0).get("canSignInWithoutCard")), true);
         t("status: every value but id/username/activeSessions is a boolean",
                 v.entrySet().stream().filter(e -> !java.util.Set.of("id", "username", "activeSessions").contains(e.getKey()))
                         .allMatch(e -> e.getValue() instanceof Boolean), true);
