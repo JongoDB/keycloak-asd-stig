@@ -129,12 +129,28 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         UserModel caller = auth.adminAuth().getUser();
         ClientModel rm = realm.getClientByClientId("realm-management");
         org.keycloak.models.RoleModel need = rm == null ? null : rm.getRole(REQUIRED_ROLE);
-        if (caller == null || need == null || !caller.hasRole(need)) {
-            LOG.warnf("STIG-ACCOUNTS-REFUSED realm=%s caller=%s: not an IdP user manager (no realm-management %s)", realm.getName(),
-                    caller == null ? "?" : caller.getUsername(), REQUIRED_ROLE);
-            return new Refused();
-        }
-        return new Accounts(session, realm, auth, adminEvent);
+        if (caller != null && need != null && caller.hasRole(need)) return new Accounts(session, realm, auth, adminEvent, null);
+        // Not a user manager: an ACCOUNT OPERATOR (/operators/<app>-account-ops, granted by the IdP's operators only) may
+        // use the account-help operations on accounts in that application's tree, and nothing else.
+        java.util.Set<String> apps = caller == null ? java.util.Set.of() : accountOpsApps(caller);
+        if (!apps.isEmpty() && !StigAdministrators.isAdministrator(realm, caller))
+            return new Accounts(session, realm, auth, adminEvent, java.util.Set.copyOf(apps));
+        LOG.warnf("STIG-ACCOUNTS-REFUSED realm=%s caller=%s: not an IdP user manager (no realm-management %s) and not an account operator",
+                realm.getName(), caller == null ? "?" : caller.getUsername(), REQUIRED_ROLE);
+        return new Refused();
+    }
+
+    /** A group's path from the top (its names, root first). */
+    static List<String> pathOf(GroupModel g) {
+        java.util.LinkedList<String> path = new java.util.LinkedList<>();
+        for (GroupModel x = g; x != null; x = x.getParent()) path.addFirst(x.getName());
+        return path;
+    }
+
+    /** The applications whose account operator the user is (direct membership of /operators/<app>-account-ops). */
+    static java.util.Set<String> accountOpsApps(UserModel u) {
+        return u.getGroupsStream().map(g -> AccountsPolicy.accountOpsApp(pathOf(g))).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
     }
 
     /** Every method and path: 403. */
@@ -156,9 +172,13 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
     public static final class Accounts {
         private final KeycloakSession session; private final RealmModel realm; private final AdminPermissionEvaluator auth;
         private final AdminEventBuilder adminEvent;
+        /** null: an IdP user manager (fine-grained permissions decide whose accounts). Otherwise an ACCOUNT OPERATOR of
+         *  these applications: AccountsPolicy.accountOpsRefusal decides, and only its operations are offered. */
+        private final java.util.Set<String> opsApps;
 
-        Accounts(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth, AdminEventBuilder adminEvent) {
-            this.session = session; this.realm = realm; this.auth = auth; this.adminEvent = adminEvent;
+        Accounts(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth, AdminEventBuilder adminEvent,
+                 java.util.Set<String> opsApps) {
+            this.session = session; this.realm = realm; this.auth = auth; this.adminEvent = adminEvent; this.opsApps = opsApps;
         }
 
         private static Response err(Response.Status st, String msg) {
@@ -170,6 +190,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         }
         private String caller() {
             UserModel u = auth.adminAuth().getUser();
+            if (opsApps != null && u != null) return u.getUsername() + " (account-ops " + String.join(",", new java.util.TreeSet<>(opsApps)) + ")";
             return u == null ? "?" : u.getUsername();
         }
         private void refused(String op, String why) {
@@ -182,6 +203,13 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         private UserModel target(String id, String op) {
             UserModel u = id == null || !AdminApiStepUp.id(id) ? null : session.users().getUserById(realm, id);
             if (u == null || u.getServiceAccountClientLink() != null) { refused(op, "no such account " + AccountsPolicy.maskDigitRuns(String.valueOf(id))); return null; }
+            if (opsApps != null) {
+                String why = AccountsPolicy.accountOpsRefusal(op, opsApps,
+                        u.getGroupsStream().map(StigAccountsResourceProviderFactory::pathOf).collect(Collectors.toList()),
+                        StigAdministrators.isAdministrator(realm, u) || PresentCardRequiredAction.idpAdministrator(realm, u));
+                if (why != null) { refused(op, "account " + u.getUsername() + ": " + why); return null; }
+                return u;
+            }
             List<GroupModel> gs = u.getGroupsStream().collect(Collectors.toList());
             if (gs.isEmpty() || StigAdministrators.isAdministrator(realm, u)
                     || gs.stream().anyMatch(g -> StigAdministrators.groupCarriesAdmin(realm, g) || inRolesTree(g) || !auth.groups().canManageMembership(g))) {
@@ -278,6 +306,10 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         @POST @Path("users") @Consumes(MediaType.APPLICATION_JSON)
         public Response create(Map<String, Object> body, @QueryParam("lifespan") Integer lifespanQ,
                                @QueryParam("reference") String refQ) {
+            if (opsApps != null) {
+                refused("create", AccountsPolicy.accountOpsRefusal("create", opsApps, List.of(), false));
+                return err(Response.Status.FORBIDDEN, "not allowed");
+            }
             String username = str(body, "username"), email = str(body, "email"), first = str(body, "firstName"),
                    last = str(body, "lastName"), groupPath = str(body, "group");
             Object refB = body == null ? null : body.get("reference");
@@ -644,6 +676,58 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         public Response linkCac(@PathParam("id") String id, @QueryParam("reference") String refQ, String rawBody) {
             Pre p = pre("link-cac", id, refQ, true);
             if (p.refused() != null) return p.refused();
+            return cardRequest("link-cac", p, rawBody, false);
+        }
+
+        /** replace-cac: a link request that may bind over the card the account holds (marker "<ms> replace"). The old card
+         *  keeps working until the holder presents the new one; the present-card step then swaps it in one write. */
+        @PUT @Path("users/{id}/cac") @Consumes(MediaType.WILDCARD)
+        public Response replaceCac(@PathParam("id") String id, @QueryParam("reference") String refQ, String rawBody) {
+            Pre p = pre("replace-cac", id, refQ, true);
+            if (p.refused() != null) return p.refused();
+            return cardRequest("replace-cac", p, rawBody, true);
+        }
+
+        /** unlink-cac: the account's card, its pending card and any link request are removed, and its sessions end (a
+         *  session opened with the card must not outlive the card's removal). */
+        @DELETE @Path("users/{id}/cac")
+        public Response unlinkCac(@PathParam("id") String id, @QueryParam("reference") String refQ) {
+            Pre p = pre("unlink-cac", id, refQ, true);
+            if (p.refused() != null) return p.refused();
+            UserModel u = p.user();
+            String ca = x509CardAttribute();
+            if (ca == null) {
+                refused("unlink-cac", "the realm's X.509 step has no single card attribute");
+                return err(Response.Status.FORBIDDEN, "this realm does not take card requests");
+            }
+            String card = u.getFirstAttribute(ca), pending = u.getFirstAttribute(ca + AccountsPolicy.PENDING_SUFFIX),
+                    link = u.getFirstAttribute(AccountsPolicy.LINK_ATTRIBUTE);
+            boolean hasCard = card != null && !card.isBlank();
+            boolean request = (pending != null && !pending.isBlank()) || (link != null && !link.isBlank());
+            String why = AccountsPolicy.portalUnlinkRefusal(hasCard, request, PresentCardRequiredAction.idpAdministrator(realm, u));
+            if (why != null) {
+                refused("unlink-cac", "account " + u.getUsername() + ": " + why);
+                return err(Response.Status.CONFLICT, why);
+            }
+            if (!portalRate("unlink-cac")) return err(Response.Status.TOO_MANY_REQUESTS, "too many card removals this hour");
+            u.removeAttribute(ca);
+            u.removeAttribute(ca + AccountsPolicy.PENDING_SUFFIX);
+            u.removeAttribute(AccountsPolicy.LINK_ATTRIBUTE);
+            u.removeRequiredAction(PresentCardRequiredAction.ID);
+            session.users().setNotBeforeForUser(realm, u, Time.currentTime());
+            List<org.keycloak.models.UserSessionModel> ss = session.sessions().getUserSessionsStream(realm, u).collect(Collectors.toList());
+            ss.forEach(s -> AuthenticationManager.backchannelLogout(session, realm, s, session.getContext().getUri(),
+                    session.getContext().getConnection(), session.getContext().getRequestHeaders(), true));
+            Map<String, Object> d = new LinkedHashMap<>();
+            d.put("card", hasCard ? AccountsPolicy.maskEdipi(card) : "none");
+            d.put("requestCleared", request);
+            d.put("sessionsEnded", ss.size());
+            audited("unlink-cac", u, d, p.ref());
+            return ok(Map.of("unlinked", hasCard, "requestCleared", request, "sessionsEnded", ss.size()));
+        }
+
+        /** A link (or, with replace, a replace) request for the account behind `p`: the body is {} or {"edipi": "<10 digits>"}. */
+        private Response cardRequest(String op, Pre p, String rawBody, boolean replace) {
             UserModel u = p.user();
             Map<String, Object> body = linkBody(rawBody);
             if (body == null) return err(Response.Status.BAD_REQUEST, "the body is {} or {\"edipi\": \"<10 digits>\"}");
@@ -657,7 +741,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             String ca = x509CardAttribute();
             org.keycloak.models.RequiredActionProviderModel ra = realm.getRequiredActionProviderByAlias(PresentCardRequiredAction.ID);
             if (ca == null || !PresentCardRequiredAction.linkGuarded(session) || ra == null || !ra.isEnabled()) {
-                refused("link-cac", "the realm is not set up for link requests (X.509 step's card attribute "
+                refused(op, "the realm is not set up for link requests (X.509 step's card attribute "
                         + ca + ", link attribute guarded " + PresentCardRequiredAction.linkGuarded(session) + ", present-card step "
                         + (ra == null ? "absent" : ra.isEnabled() ? "enabled" : "disabled") + ")");
                 return err(Response.Status.FORBIDDEN, "this realm does not take card link requests");
@@ -672,37 +756,42 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             String pending = u.getFirstAttribute(pendingAttr);
             boolean liveInvite = !hasLink && pending != null && !pending.isBlank() && !AccountsPolicy.pendingExpired(u.getCreatedTimestamp(),
                     PendingInviteLink.markerTime(u.getFirstAttribute(CREATED_BY)), nowMs);
-            String why = AccountsPolicy.portalLinkRefusal(u.isEnabled(), u.getFirstAttribute(ca), liveLink, liveInvite, canSignIn);
+            String why = replace
+                    ? AccountsPolicy.portalReplaceRefusal(u.isEnabled(), u.getFirstAttribute(ca), liveLink, liveInvite, canSignIn,
+                            PresentCardRequiredAction.idpAdministrator(realm, u))
+                    : AccountsPolicy.portalLinkRefusal(u.isEnabled(), u.getFirstAttribute(ca), liveLink, liveInvite, canSignIn);
+            if (why == null && replace && edipi != null && edipi.equals(String.valueOf(u.getFirstAttribute(ca)).trim()))
+                why = "that is the card the account already holds";
             if (why != null) {
-                refused("link-cac", "account " + u.getUsername() + ": " + why);
+                refused(op, "account " + u.getUsername() + ": " + why);
                 return err(Response.Status.CONFLICT, why);
             }
-            if (!portalRate("link-cac")) return err(Response.Status.TOO_MANY_REQUESTS, "too many card link requests this hour");
+            if (!portalRate(op)) return err(Response.Status.TOO_MANY_REQUESTS, "too many card link requests this hour");
             if (edipi != null) {
                 // the same claim stig-accounts' card creates, stig-bindings and the present-card step take: one card, one account
                 String key = "stig-accounts-card:" + realm.getId() + ":" + edipi;
                 if (!session.singleUseObjects().putIfAbsent(key, 60)) {
-                    refused("link-cac", "card " + AccountsPolicy.maskEdipi(edipi) + " is being bound elsewhere right now: " + u.getUsername());
+                    refused(op, "card " + AccountsPolicy.maskEdipi(edipi) + " is being bound elsewhere right now: " + u.getUsername());
                     return err(Response.Status.CONFLICT, "that card is already bound to or reserved for another account");
                 }
                 AccountsPolicy.releaseAfterCompletion(session, key);
                 for (String a : List.of(ca, pendingAttr)) {
                     if (session.users().searchForUserByUserAttributeStream(realm, a, edipi).anyMatch(x -> !x.getId().equals(u.getId()))) {
-                        refused("link-cac", "card " + AccountsPolicy.maskEdipi(edipi) + " is bound to or reserved for another account: " + u.getUsername());
+                        refused(op, "card " + AccountsPolicy.maskEdipi(edipi) + " is bound to or reserved for another account: " + u.getUsername());
                         return err(Response.Status.CONFLICT, "that card is already bound to or reserved for another account");
                     }
                 }
             }
             // a link request as the operator's tool writes it ("<epoch-ms>"; the account is never an administrator here,
             // so never "<epoch-ms> admin"), replacing an earlier request of the account; the present-card step does the rest
-            u.setSingleAttribute(AccountsPolicy.LINK_ATTRIBUTE, String.valueOf(Time.currentTimeMillis()));
+            u.setSingleAttribute(AccountsPolicy.LINK_ATTRIBUTE, Time.currentTimeMillis() + (replace ? " replace" : ""));
             if (edipi != null) u.setSingleAttribute(pendingAttr, edipi); else u.removeAttribute(pendingAttr);
             u.addRequiredAction(PresentCardRequiredAction.ID);
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("card", edipi == null ? "any" : AccountsPolicy.maskEdipi(edipi));
             d.put("replacesExpired", hasLink || (pending != null && !pending.isBlank()));
-            audited("link-cac", u, d, p.ref());
-            return ok(Map.of("requested", true, "card", edipi == null ? "any" : "named", "days", AccountsPolicy.LINK_DAYS));
+            audited(op, u, d, p.ref());
+            return ok(Map.of("requested", true, "card", edipi == null ? "any" : "named", "days", AccountsPolicy.LINK_DAYS, "replace", replace));
         }
 
         /** One account's status (AccountsPolicy.statusView): booleans and a count, nothing else. */

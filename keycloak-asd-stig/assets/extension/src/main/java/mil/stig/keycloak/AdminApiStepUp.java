@@ -48,9 +48,13 @@ final class AdminApiStepUp {
     static final java.util.Set<String> LEGACY_OPERATIONS = java.util.Set.of("create", "setup-email", "disable", "membership");
     /** The account operations an application's admin page may offer (stig-accounts): never allowed unless listed. */
     static final java.util.Set<String> PORTAL_OPERATIONS = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout",
-            "link-cac", "status");
-    /** The portal operations that write (a POST on stig-accounts/users/{id}/{op}); `status` is the one read. */
-    static final java.util.Set<String> PORTAL_WRITES = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout", "link-cac");
+            "link-cac", "unlink-cac", "replace-cac", "status");
+    /** The portal operations that write (a POST on stig-accounts/users/{id}/{op}, or PUT/DELETE on users/{id}/cac for
+     *  replace-cac/unlink-cac); `status` is the one read. */
+    static final java.util.Set<String> PORTAL_WRITES = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout", "link-cac",
+            "unlink-cac", "replace-cac");
+    /** The portal writes that are a POST on stig-accounts/users/{id}/{op} (the others are PUT/DELETE users/{id}/cac). */
+    static final java.util.Set<String> POSTED_WRITES = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout", "link-cac");
     static final java.util.Set<String> OPERATIONS = union(LEGACY_OPERATIONS, PORTAL_OPERATIONS);
     private static java.util.Set<String> union(java.util.Set<String> x, java.util.Set<String> y) {
         java.util.Set<String> out = new java.util.HashSet<>(x); out.addAll(y); return java.util.Set.copyOf(out);
@@ -159,8 +163,12 @@ final class AdminApiStepUp {
             if (n == 2) return "create";
             if (n == 4 && id(s.get(2)) && s.get(3).equals("setup-email")) return "setup-email";
             if (n == 4 && id(s.get(2)) && s.get(3).equals("disable")) return "disable";
-            if (n == 4 && id(s.get(2)) && PORTAL_WRITES.contains(s.get(3))) return s.get(3);
+            if (n == 4 && id(s.get(2)) && POSTED_WRITES.contains(s.get(3))) return s.get(3);
             return null;
+        }
+        if ((m.equals("PUT") || m.equals("DELETE")) && n == 4 && s.get(0).equals("stig-accounts") && s.get(1).equals("users")
+                && id(s.get(2)) && s.get(3).equals("cac")) {
+            return m.equals("PUT") ? "replace-cac" : "unlink-cac";
         }
         if ((m.equals("PUT") || m.equals("DELETE")) && n == 4 && s.get(0).equals("users") && id(s.get(1))
                 && s.get(2).equals("groups") && id(s.get(3))) {

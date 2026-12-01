@@ -91,6 +91,14 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
     @Override public void postInit(KeycloakSessionFactory factory) { }
     @Override public void close() { }
     @Override public String getId() { return ID; }
+    /** An application may ask for this step (kc_action=stig-present-card) so a person links their OWN card; whether that
+     *  is allowed at all is the realm switch (AccountsPolicy.SELF_SERVICE_ATTRIBUTE), checked before anything is shown. */
+    @Override public org.keycloak.authentication.InitiatedActionSupport initiatedActionSupport() {
+        return org.keycloak.authentication.InitiatedActionSupport.SUPPORTED;
+    }
+    /** Asked by an application, the step always follows a FRESH sign-in (password + authenticator, or the identity
+     *  provider): never one riding an earlier session, whatever its age. */
+    @Override public int getMaxAuthAge(KeycloakSession session) { return 0; }
     @Override public String getDisplayText() { return "Present your CAC (bind the card an invite or an administrator's link request names)"; }
 
     static String cardAttr(RealmModel realm) {
@@ -110,7 +118,10 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
     /** What this account's step would bind: the card attribute (null: the realm's X.509 step is missing or ambiguous - a
      *  link request then binds nothing), the card it must be (null: the card the holder presents - a link request only),
      *  and whether it is an administrator's link request rather than an invite. */
-    record Request(String attr, String expected, boolean link) { }
+    record Request(String attr, String expected, boolean link, boolean replace, boolean self) {
+        Request(String attr, String expected, boolean link) { this(attr, expected, link, false, false); }
+        String kind() { return self ? "self" : replace ? "replace" : link ? "link" : "invite"; }
+    }
 
     /** The account's live request, or null. An account carrying a link request is judged by it alone (live or not). A
      *  link request counts only while the realm's user profile declares the request attribute guarded by
@@ -122,10 +133,42 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
             AuthenticatorConfigModel cfg = x509Config(realm);
             String ca = cfg == null || cfg.getConfig() == null ? null : AccountsPolicy.cardAttribute(cfg.getConfig().get(USER_ATTR_KEY));
             String p = ca == null ? null : u.getFirstAttribute(ca + AccountsPolicy.PENDING_SUFFIX);
-            return new Request(ca, p == null || p.isBlank() ? null : p.trim(), true);
+            return new Request(ca, p == null || p.isBlank() ? null : p.trim(), true, AccountsPolicy.linkReplace(marker), false);
         }
         String p = livePending(realm, u, nowMs);
         return p == null ? null : new Request(cardAttr(realm), p, false);
+    }
+
+    /** A person linking their OWN card (kc_action=stig-present-card) when no invite or link request is pending: "any
+     *  card" to the card attribute the realm's X.509 step maps by. Null when not started that way, when a request is
+     *  pending (it is judged by that request instead), or when the realm's X.509 step is missing or ambiguous. */
+    static Request selfRequest(RequiredActionContext context) {
+        if (context.getAuthenticationSession() == null
+                || !AccountsPolicy.selfInitiated(context.getAuthenticationSession().getClientNote(org.keycloak.models.Constants.KC_ACTION))) return null;
+        if (request(context.getSession(), context.getRealm(), context.getUser(), Time.currentTimeMillis()) != null) return null;
+        AuthenticatorConfigModel cfg = x509Config(context.getRealm());
+        String ca = cfg == null || cfg.getConfig() == null ? null : AccountsPolicy.cardAttribute(cfg.getConfig().get(USER_ATTR_KEY));
+        return ca == null ? null : new Request(ca, null, true, false, true);
+    }
+
+    /** What this sign-in's step is about: an invite's or administrator's request, else a self-service one, else null. */
+    static Request current(RequiredActionContext context) {
+        Request r = request(context.getSession(), context.getRealm(), context.getUser(), Time.currentTimeMillis());
+        return r != null ? r : selfRequest(context);
+    }
+
+    /** Why this self-service request must not run (null: it may) - the realm switch, a card already held, an IdP
+     *  administrator. Refused, audited and ended before any page is shown or anything bound. */
+    private boolean refusedSelf(RequiredActionContext context, Request req) {
+        if (!req.self()) return false;
+        UserModel u = context.getUser(); RealmModel realm = context.getRealm();
+        String why = AccountsPolicy.selfLinkRefusal(realm.getAttribute(AccountsPolicy.SELF_SERVICE_ATTRIBUTE),
+                u.getFirstAttribute(req.attr()), idpAdministrator(realm, u));
+        if (why == null) return false;
+        LOG.warnf("STIG-CARD-PRESENT-REFUSED realm=%s user=%s request=self card=any: %s - nothing bound", realm.getName(), u.getUsername(), why);
+        audit(context, "{\"stig\":\"card refused: " + why + "\",\"request\":\"self\",\"card\":\"any\"}");
+        context.failure(why);
+        return true;
     }
 
     /** The user profile declares the link-request attribute with the cac-identity-guard validator (writes by realm
@@ -173,6 +216,12 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
     private boolean deferredForSso(RequiredActionContext context, Request req) {
         if (!req.link() || req.expected() != null || context.getAuthenticationSession() == null) return false;
         if (context.getAuthenticationSession().getAuthNote(org.keycloak.services.managers.AuthenticationManager.SSO_AUTH) == null) return false;
+        if (req.self()) {
+            LOG.infof("STIG-CARD-PRESENT-NEEDS-SIGNIN realm=%s user=%s request=self: this sign-in reused an SSO session - nothing bound",
+                    context.getRealm().getName(), context.getUser().getUsername());
+            context.failure("Sign in again with your password and authenticator code, then link your card.");
+            return true;
+        }
         LOG.infof("STIG-CARD-PRESENT-NEEDS-SIGNIN realm=%s user=%s request=link card=any: this sign-in reused an SSO session - "
                 + "the card is asked for at the next sign-in with credentials", context.getRealm().getName(), context.getUser().getUsername());
         context.getAuthenticationSession().setAuthNote(SKIPPED, "1");
@@ -200,11 +249,12 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
 
     @Override
     public void requiredActionChallenge(RequiredActionContext context) {
-        Request req = request(context.getSession(), context.getRealm(), context.getUser(), Time.currentTimeMillis());
+        Request req = current(context);
         if (req == null) {
             context.success();                       // nothing (left) to bind
             return;
         }
+        if (refusedSelf(context, req)) return;
         if (refusedForAdministrator(context, req)) return;
         if (deferredForSso(context, req)) return;
         context.challenge(page(context, null));
@@ -221,7 +271,7 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
                 : certs[0].getSubjectX500Principal().getName());
         f.add("isUserEnabled", "true");
         org.keycloak.forms.login.LoginFormsProvider form = context.form().setFormData(f);
-        Request r = request(context.getSession(), context.getRealm(), context.getUser(), Time.currentTimeMillis());
+        Request r = current(context);
         form.setAttribute("cardIntro", r != null && r.link() ? "stigPresentCardIntroLink" : "stigPresentCardIntro");
         // with a card port: our own page - "Sign in with CAC/PIV" posts to the card port (a new connection and TLS handshake,
         // which asks for the certificate), "Continue without the card" posts to this page's OWN origin (the form's
@@ -250,14 +300,16 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
     @Override
     public void processAction(RequiredActionContext context) {
         RealmModel realm = context.getRealm(); UserModel u = context.getUser(); KeycloakSession session = context.getSession();
-        Request req = request(session, realm, u, Time.currentTimeMillis());
+        Request req = current(context);
         if (req == null || (!req.link() && req.attr() == null)) { context.success(); return; }
+        if (refusedSelf(context, req)) return;                          // checked again at bind time
         if (refusedForAdministrator(context, req)) return;              // checked again at bind time
         if (deferredForSso(context, req)) return;                       // ... and so is the SSO rule
-        String pending = req.expected(), ca = req.attr(), kind = req.link() ? "link" : "invite";
+        String pending = req.expected(), ca = req.attr(), kind = req.kind();
         if (context.getHttpRequest().getDecodedFormParameters().containsKey("cancel")) {
             LOG.infof("STIG-CARD-PRESENT-SKIPPED realm=%s user=%s request=%s card=%s: asked again at the next sign-in, until the %s expires",
                     realm.getName(), u.getUsername(), kind, shown(req), req.link() ? "link request" : "invite");
+            if (req.self()) { context.cancel(); return; }   // the application asked; it hears "cancelled"
             context.getAuthenticationSession().setAuthNote(SKIPPED, "1");
             context.success();                      // re-added by evaluateTriggers at the next sign-in while live
             return;
@@ -309,23 +361,41 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
                 && session.users().searchForUserByUserAttributeStream(realm, ca, id).anyMatch(x -> !x.getId().equals(u.getId()));
         boolean reserved = id != null && !id.isEmpty()
                 && session.users().searchForUserByUserAttributeStream(realm, ca + AccountsPolicy.PENDING_SUFFIX, id).anyMatch(x -> !x.getId().equals(u.getId()));
-        String why = AccountsPolicy.presentRefusal(pending, id, u.getFirstAttribute(ca), elsewhere, reserved, req.link());
-        u.removeAttribute(ca + AccountsPolicy.PENDING_SUFFIX);       // either way the request is settled now
-        u.removeAttribute(AccountsPolicy.LINK_ATTRIBUTE);
+        String why = AccountsPolicy.presentRefusal(pending, id, u.getFirstAttribute(ca), elsewhere, reserved, req.link(), req.replace());
+        if (!req.self()) {
+            u.removeAttribute(ca + AccountsPolicy.PENDING_SUFFIX);   // either way the request is settled now
+            u.removeAttribute(AccountsPolicy.LINK_ATTRIBUTE);
+        }
         if (why != null) {
             LOG.warnf("STIG-CARD-PRESENT-REFUSED realm=%s user=%s request=%s pending=%s presented=%s: %s - the account's card is unchanged",
                     realm.getName(), u.getUsername(), kind, shown(req), AccountsPolicy.maskEdipi(id), why);
             audit(context, "{\"stig\":\"card refused: " + why + "\",\"request\":\"" + kind + "\",\"card\":\""
                     + AccountsPolicy.maskEdipi(pending != null ? pending : id) + "\",\"presented\":\"" + AccountsPolicy.maskEdipi(id) + "\"}");
-            context.success();
+            if (req.self()) context.failure(why); else context.success();
             return;
         }
+        String replaced = req.replace() ? u.getFirstAttribute(ca) : null;
         u.setSingleAttribute(ca, id);
+        if (replaced != null && !replaced.isBlank()) endOtherSessions(context);     // nothing opened with the old card lives on
         LOG.infof("STIG-CARD-PRESENT-BOUND realm=%s user=%s request=%s card=%s: %s, presented by the account holder",
                 realm.getName(), u.getUsername(), kind, AccountsPolicy.maskEdipi(id),
-                req.link() ? (pending == null ? "the card of an administrator's link request" : "the card an administrator's link request named") : "the invite's card");
-        audit(context, "{\"stig\":\"card bound: presented by the account holder\",\"request\":\"" + kind + "\",\"card\":\"" + AccountsPolicy.maskEdipi(id) + "\"}");
+                req.self() ? "the account holder's own card (self-service)"
+                        : req.replace() ? "a replacement card of an administrator's request (old " + AccountsPolicy.maskEdipi(replaced) + ")"
+                        : req.link() ? (pending == null ? "the card of an administrator's link request" : "the card an administrator's link request named") : "the invite's card");
+        audit(context, "{\"stig\":\"card bound: presented by the account holder\",\"request\":\"" + kind + "\",\"card\":\"" + AccountsPolicy.maskEdipi(id) + "\""
+                + (replaced != null ? ",\"replaced\":\"" + AccountsPolicy.maskEdipi(replaced) + "\"" : "") + "}");
         context.success();
+    }
+
+    /** A replaced card: tokens issued before now stop working and every existing session of the account ends (as
+     *  stig-accounts' unlink-cac and logout do). This sign-in has no user session yet; it gets a fresh one. */
+    private static void endOtherSessions(RequiredActionContext context) {
+        KeycloakSession session = context.getSession(); RealmModel realm = context.getRealm(); UserModel u = context.getUser();
+        session.users().setNotBeforeForUser(realm, u, Time.currentTime());
+        List<org.keycloak.models.UserSessionModel> ss = session.sessions().getUserSessionsStream(realm, u).toList();
+        ss.forEach(x -> org.keycloak.services.managers.AuthenticationManager.backchannelLogout(session, realm, x,
+                session.getContext().getUri(), session.getContext().getConnection(), session.getContext().getRequestHeaders(), true));
+        LOG.infof("STIG-CARD-REPLACED-SESSIONS-ENDED realm=%s user=%s sessions=%d", realm.getName(), u.getUsername(), ss.size());
     }
 
     static final String USER_ATTR_KEY = "x509-cert-auth.mapper-selection.user-attribute-name";

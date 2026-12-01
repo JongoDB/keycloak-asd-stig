@@ -163,7 +163,7 @@ accounts, without the application holding any credential that can do so. The per
 | Tokens | refresh tokens off, short access tokens (300 s), client session idle 10 minutes (V-222390 for an administrative page) |
 | `stig.admin-api.profile` | `account-onboarding` |
 | `stig.admin-api.max-auth-age` | seconds (30..900, default 300) |
-| `stig.admin-api.operations` | optional: the operations it may use, a comma list of `create`, `setup-email`, `disable`, `membership` (group PUT/DELETE) and the portal operations `reset-otp`, `reset-password`, `unlock`, `logout`, `link-cac`, `status`. Unset: the first four only (a portal operation is never allowed unless listed). Set but blank, or naming anything else: every request refused. Capability `admin-api-profile=2` (`=3` for a portal operation) |
+| `stig.admin-api.operations` | optional: the operations it may use, a comma list of `create`, `setup-email`, `disable`, `membership` (group PUT/DELETE) and the portal operations `reset-otp`, `reset-password`, `unlock`, `logout`, `link-cac`, `unlink-cac`, `replace-cac`, `status`. Unset: the first four only (a portal operation is never allowed unless listed). Set but blank, or naming anything else: every request refused. Capability `admin-api-profile=2` (`=3` for a portal operation) |
 | Optional | `dpop.bound.access.tokens=true`: tokens bound to a key the page holds (RFC 9449). Keycloak's admin API then refuses the token without a proof from that key, so a token copied out of the page is useless elsewhere |
 
 **What `AdminApiGuardFilter` enforces for such a client** (every caller, administrators included):
@@ -233,12 +233,44 @@ same answer as for no such account).
 | `unlock` | `POST .../unlock` | clears a temporary brute-force lockout (login failures). An account that is not locked: a no-op - its failure count is NOT reset (that would give a password guesser fresh attempts), no admin event | 200 `{"wasLocked": b}`; 409 disabled. On a realm with `permanentLockout` (the STIG default) a real lockout DISABLES the account, so `unlock` answers 409 and never releases it: re-enabling stays with realm administrators. `unlock` is useful on a realm with a temporary lockout |
 | `logout` | `POST .../logout` | not-before now, every session ended (back-channel) | 200 `{"sessionsEnded": n}` |
 | `link-cac` | `POST .../link-cac`, body `{}` or `{"edipi": "<10 digits>"}` | a link request (`stig_card_link`, `stig-present-card`), as `idp-admin.py link-cac` / `--edipi`: the holder presents the card at the next sign-in, under the present-card step's rules. Never a direct bind, never over an existing card | 200 `{"requested": true, "card": "any"\|"named", "days": 7}`; 409 disabled, has a card, a live link request already pending (an expired one is replaced), an invitation's live pending card, cannot sign in, card held elsewhere; 403 realm not set up for link requests |
+| `unlink-cac` | `DELETE stig-accounts/users/{id}/cac` | the account's card, its pending card and any link request are removed, and every session ends (a session opened with the card does not outlive it) | 200 `{"unlinked": bool, "requestCleared": bool, "sessionsEnded": n}`; 409 nothing to unlink, an IdP administrator |
+| `replace-cac` | `PUT stig-accounts/users/{id}/cac`, body `{}` or `{"edipi": "<10 digits>"}` | a link request that may bind OVER the account's card (`stig_card_link` = `"<ms> replace"`). The old card keeps working until the holder presents the new one at the next sign-in; the present-card step then swaps it in one write and ends the account's other sessions | 200 `{"requested": true, "card": "any"\|"named", "days": 7, "replace": true}`; 409 no card to replace (use link-cac), the card it already holds, a request already pending, an invitation's pending card, disabled, cannot sign in, card held elsewhere, an IdP administrator |
 | `status` | `GET .../{id}/status`, `GET stig-accounts/users/status?id=..` | read only; at most 60 calls per caller per minute (a page of up to 50 counts once): 429 | `{id, username, enabled, locked, passwordSet, otpEnrolled, cardBound, cardPending, entraLinked, activeSessions}`; the list form `{"accounts": [...], "refused": [ids]}` |
 
 Every portal write: at most 20 per caller and operation in any 60 minutes (429), an optional `?reference=` (never
 ten digits in a row, for every `stig-accounts` call: 400), one admin
 event (`ACTION users/{id}/<op>`, representation `{"stig": "portal <op>", ...}`, a card masked to its last four digits)
 and a `STIG-ACCOUNTS <op>` audit line. No answer carries an identifier beyond the account's id and username.
+### Account operators: an application's account help without IdP administrator rights
+
+`/operators/<app>-account-ops` (created by `idp-admin.py roles-setup` for every application with a `userManagerRole`)
+lets its members use exactly `reset-otp`, `reset-password`, `unlock`, `logout`, `link-cac`, `unlink-cac`, `replace-cac`
+and `status`, on accounts whose every group is in `/<app>/...`. Never on an IdP administrator, a `/roles` member or
+another account operator, and never `create`, `setup-email`, `membership` or `disable` (those stay with the user
+managers). A member holds no realm-management role and is not an IdP administrator: no promotion, no credential reset.
+
+- **Why a group of its own:** `/<app>/...` is the application's delegate's to write. If membership there (for example
+  the app's MANAGER group) carried account authority, whoever holds the application's service credentials could make
+  anyone an account operator. `/operators` sits outside every application tree and outside `/roles`, and no
+  fine-grained permission may name it (the guard fails loudly on one). `operators`, `roles` and `*-account-ops` are
+  reserved: no application or delegate may be configured with those ids.
+- **Granted by an operator only:** `idp-admin.py account-ops-grant <user> <app>` (refused unless the account holds
+  `<app>:<userManagerRole>`, is enabled and is not an administrator); `account-ops-revoke <user> <app>`.
+- **The guard, every run:** a member who became an administrator, was disabled, or no longer holds the app's role is
+  reported (`STIG-ACCOUNT-OPS-VIOLATION`) and, with `--fix`, removed; so is any member of an `/operators/*` group whose
+  application is no longer configured.
+- **Audit:** every call's `STIG-ACCOUNTS` line names the caller as `<user> (account-ops <app>)`.
+
+### A person links their own card (self-service, off by default)
+
+With the realm attribute `stig.accounts.card-self-service` = `true` (exactly; unset or anything else is off), an
+application may send a signed-in person to `.../protocol/openid-connect/auth?...&kc_action=stig-present-card`. Keycloak
+makes them sign in again (the step's max age is 0: password + OTP, or the identity provider), then asks for the card on
+the card port. The card is validated exactly as a card sign-in validates it (chain, OCSP/CRL). Its EDIPI comes from the
+certificate, never typed. Refused (nothing bound; Keycloak answers the application `kc_action_status=error`): the
+switch off, an account that already has a card (replacing one is `replace-cac`), an IdP administrator, a card bound to
+or reserved for another account. Logged as `request=self` in the `STIG-CARD-PRESENT-*` lines and the admin event.
+
 ## 10. First sign-in through an identity provider binds a pending invite (optional)
 
 Off by default. With it on, a delegated user manager invites a person who signs in through the realm's external
