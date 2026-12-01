@@ -266,6 +266,28 @@ final class AccountsPolicy {
         }
         return null;
     }
+    /** The group attribute naming the application's manager role an account operator must hold, as "<client>:<ROLE>"
+     *  (written by idp-admin.py roles-setup on /operators/<app>-account-ops). */
+    static final String ACCOUNT_OPS_REQUIRES = "stig.account-ops.requires";
+    /** An /operators/<app>-account-ops membership grants only while the caller ALSO holds the role its
+     *  ACCOUNT_OPS_REQUIRES attribute names - checked at every call, so losing the role ends the authority at once.
+     *  No attribute, a malformed one, a blank role, or another application's client: grants nothing (fail closed). */
+    static boolean accountOpsGrants(String requiresAttr, String app, java.util.function.BiPredicate<String, String> holdsClientRole) {
+        if (requiresAttr == null || app == null) return false;
+        int i = requiresAttr.indexOf(':');
+        if (i <= 0) return false;
+        String client = requiresAttr.substring(0, i).trim(), role = requiresAttr.substring(i + 1).trim();
+        if (!client.equals(app) || role.isEmpty()) return false;
+        return holdsClientRole.test(client, role);
+    }
+    /** As the four-argument rule, and: an account holding the application's manager role (one of its administrators)
+     *  is helped by the IdP's user managers or operators only, never by an account operator. */
+    static String accountOpsRefusal(String op, java.util.Set<String> callerApps, java.util.List<java.util.List<String>> targetGroups,
+                                    boolean targetAdministrator, boolean targetAppManager) {
+        String why = accountOpsRefusal(op, callerApps, targetGroups, targetAdministrator);
+        if (why != null) return why;
+        return targetAppManager ? "the account is an administrator of the application" : null;
+    }
     /** The ids of a status request: 1..STATUS_MAX ids, each an id segment, duplicates dropped (order kept); null when
      *  there are none, too many, or any is malformed. */
     static java.util.List<String> statusIds(java.util.List<String> ids) {

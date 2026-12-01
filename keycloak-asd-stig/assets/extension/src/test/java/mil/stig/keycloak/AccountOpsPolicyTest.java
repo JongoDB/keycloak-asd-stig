@@ -48,6 +48,21 @@ public final class AccountOpsPolicyTest {
         t("an operator of two apps reaches both", ok(AccountsPolicy.accountOpsRefusal("unlock", Set.of("app-a", "app-b"),
                 List.of(p("app-a", "A"), p("app-b", "student")), false)), true);
 
+        // ---- the operator's role is re-checked on every call: the group grants only while the caller holds the
+        //      application's manager role, named on the group (stig.account-ops.requires = <client>:<ROLE>)
+        java.util.function.BiPredicate<String, String> holds = (c, r) -> c.equals("app-a") && r.equals("MANAGER");
+        java.util.function.BiPredicate<String, String> lost = (c, r) -> false;
+        t("grants: the caller holds app-a:MANAGER", AccountsPolicy.accountOpsGrants("app-a:MANAGER", "app-a", holds), true);
+        t("grants: the caller no longer holds it", AccountsPolicy.accountOpsGrants("app-a:MANAGER", "app-a", lost), false);
+        t("grants: no attribute on the group (fail closed)", AccountsPolicy.accountOpsGrants(null, "app-a", holds), false);
+        t("grants: a malformed attribute", AccountsPolicy.accountOpsGrants("MANAGER", "app-a", holds), false);
+        t("grants: an attribute naming another application's client", AccountsPolicy.accountOpsGrants("app-b:MANAGER", "app-a", (c, r) -> true), false);
+        t("grants: a blank role", AccountsPolicy.accountOpsGrants("app-a: ", "app-a", (c, r) -> true), false);
+        // ---- operators are refused on the application's own administrators (accounts holding its manager role)
+        t("refused: the account holds the application's manager role",
+                ok(AccountsPolicy.accountOpsRefusal("unlock", L, plain, false, true)), false);
+        t("allowed: the account does not", ok(AccountsPolicy.accountOpsRefusal("unlock", L, plain, false, false)), true);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }
