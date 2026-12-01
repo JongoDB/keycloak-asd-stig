@@ -23,7 +23,7 @@ final class AccountsPolicy {
     static final String DEFAULT_EMAIL_DOMAINS = ".mil";
     /** One allowlist entry: ".suffix" (any domain ending in it) or an exact domain. */
     static final Pattern DOMAIN_ENTRY = Pattern.compile("^\\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$");
-    static final int CREATE_PER_HOUR = 20;
+    static final int CREATE_PER_HOUR = 100;
     /** "signIn" value of a create for an account that signs in only through the realm's external identity provider. */
     static final String SIGN_IN_PROVIDER = "entra";
     /** Realm attribute: the one e-mail domain such accounts may have (the provider's own); unset = no such accounts. */
@@ -210,9 +210,32 @@ final class AccountsPolicy {
                 || out.equals(java.util.List.of(SIGN_IN_PROVIDER)) || out.equals(java.util.List.of(SIGN_IN_CARD, SIGN_IN_PROVIDER))) return out;
         return null;
     }
-    static int rateLimit(int base, Long classroomUntilMs, long nowMs) { return base; }   // stub (red)
-    static Long classroomUntil(int minutes, long nowMs) { return null; }   // stub (red)
-    static Long classroomActiveUntil(String stored, long nowMs) { return null; }   // stub (red)
+    /** The group attribute on /operators/<app>-account-ops holding classroom mode's end (epoch ms); absent: off. */
+    static final String CLASSROOM_UNTIL = "stig.accounts.classroom-until";
+    /** Classroom mode's longest run, and how much it raises an app's per-caller limits while it runs. */
+    static final long CLASSROOM_MAX_MS = 4L * 60 * 60 * 1000;
+    static final int CLASSROOM_FACTOR = 4;
+    /** The per-caller limit in force: base x CLASSROOM_FACTOR while classroom mode runs (now < until), else base. */
+    static int rateLimit(int base, Long classroomUntilMs, long nowMs) {
+        return classroomUntilMs != null && nowMs < classroomUntilMs && classroomUntilMs - nowMs <= CLASSROOM_MAX_MS
+                ? base * CLASSROOM_FACTOR : base;
+    }
+    /** Switching classroom mode on: its end for 1..240 minutes from now, or null (refused). */
+    static Long classroomUntil(int minutes, long nowMs) {
+        if (minutes < 1 || minutes * 60_000L > CLASSROOM_MAX_MS) return null;
+        return nowMs + minutes * 60_000L;
+    }
+    /** The stored end while classroom mode is active, or null: unset, not a number, past, or (a hand-edited value) more
+     *  than CLASSROOM_MAX_MS ahead. */
+    static Long classroomActiveUntil(String stored, long nowMs) {
+        if (stored == null) return null;
+        try {
+            long u = Long.parseLong(stored.trim());
+            return u > nowMs && u - nowMs <= CLASSROOM_MAX_MS ? u : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
     /** The 409 of a card create: one message whichever of username, e-mail address or card is taken. */
     static final String CARD_CONFLICT = "username, e-mail address or card already in use";
     /** The rate window in seconds: a sliding hour (a slot frees itself this long after it was claimed). */
@@ -221,7 +244,7 @@ final class AccountsPolicy {
     static final int DISABLE_PER_HOUR = 20;
     /** At most this many of EACH portal write (reset-otp, reset-password, unlock, logout, link-cac) per caller in any
      *  60 minutes: a stolen page session cannot sweep a tree at once. */
-    static final int PORTAL_OPS_PER_HOUR = 20;
+    static final int PORTAL_OPS_PER_HOUR = 100;
     /** At most this many status calls per caller in any 60 seconds (a page of up to STATUS_MAX counts once). */
     static final int STATUS_PER_MINUTE = 60;
     /** At most this many accounts in one status request (GET stig-accounts/users/status?id=...). */
