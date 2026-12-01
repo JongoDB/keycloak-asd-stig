@@ -47,6 +47,13 @@ public final class CardLinkPolicyTest {
         t("unlink: an IdP administrator is refused (operators only)", none(AccountsPolicy.portalUnlinkRefusal(true, false, true, true)), false);
         t("unlink: a CAC-only account (no other way to sign in) is refused", none(AccountsPolicy.portalUnlinkRefusal(true, false, false, false)), false);
 
+        // ---- another way to sign in: a password, an Entra binding (a NON-BLANK object id), or an identity-provider link
+        t("sign-in otherwise: a password", AccountsPolicy.canSignInOtherwise(true, null, false), true);
+        t("sign-in otherwise: an Entra object id", AccountsPolicy.canSignInOtherwise(false, "1b2c3d4e-0000-0000-0000-000000000000", false), true);
+        t("sign-in otherwise: an identity-provider link", AccountsPolicy.canSignInOtherwise(false, null, true), true);
+        t("sign-in otherwise: a BLANK Entra id is no Entra sign-in", AccountsPolicy.canSignInOtherwise(false, " ", false), false);
+        t("sign-in otherwise: nothing", AccountsPolicy.canSignInOtherwise(false, null, false), false);
+
         // ---- replace (portal): (enabled, currentCard, liveLink, liveInvite, canSignIn, idpAdministrator)
         t("replace: an enabled account with a card that can sign in", none(AccountsPolicy.portalReplaceRefusal(true, "2222222222", false, false, true, false)), true);
         t("replace: no card is refused (that is link-cac)", none(AccountsPolicy.portalReplaceRefusal(true, null, false, false, true, false)), false);

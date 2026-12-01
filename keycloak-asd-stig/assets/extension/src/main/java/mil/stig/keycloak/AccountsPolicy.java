@@ -123,6 +123,7 @@ final class AccountsPolicy {
             return "the card presented is the one the account already holds";
         return presentRefusal(expected, identity, null, boundElsewhere, reservedElsewhere, link);
     }
+    static boolean canSignInOtherwise(boolean hasPassword, String entraOid, boolean idpLink) { return hasPassword || entraOid != null || idpLink; }   // stub (red)
     /** Why a REPLACE request must not bind now (null: the other rules decide): an account that has become an IdP
      *  administrator since the request was made is refused, whichever card was named - an administrator's card is
      *  changed by the IdP's operators only. */
