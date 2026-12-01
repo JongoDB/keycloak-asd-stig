@@ -48,6 +48,14 @@ perms = [
 ]
 t("guard: all-groups / all-users permissions held by non-administrators are findings",
   sorted(m.all_scope_permission_findings(perms)), ["all groups, a delegate", "all users via the type entry, a delegate"])
+# the guard: each configured app's account-ops group must name exactly its own manager role
+_app = sorted(m.APP_USER_MANAGERS)[0]; _want = m.account_ops_requires(_app)
+t("requires: the right value is no finding", m.account_ops_requires_finding(_app, {"attributes": {m.ACCOUNT_OPS_REQUIRES: [_want]}}), None)
+t("requires: missing is a finding", m.account_ops_requires_finding(_app, {"attributes": {}}) is not None, True)
+t("requires: no attributes at all is a finding", m.account_ops_requires_finding(_app, {}) is not None, True)
+t("requires: a weaker role is a finding", m.account_ops_requires_finding(_app, {"attributes": {m.ACCOUNT_OPS_REQUIRES: ["%s:READER" % _app]}}) is not None, True)
+t("requires: another client is a finding", m.account_ops_requires_finding(_app, {"attributes": {m.ACCOUNT_OPS_REQUIRES: ["other:%s" % m.APP_USER_MANAGERS[_app]]}}) is not None, True)
+t("requires: two values (one right) is a finding", m.account_ops_requires_finding(_app, {"attributes": {m.ACCOUNT_OPS_REQUIRES: [_want, "x:y"]}}) is not None, True)
 import json, subprocess, tempfile
 base = json.load(open(os.environ["IDP_ADMIN_CONFIG"]))
 def loads_with(app_id):

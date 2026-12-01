@@ -1027,6 +1027,18 @@ def account_ops_requires(app):
     """The role an operator of `app` must hold, as the extension reads it from the group: "<client>:<ROLE>"."""
     return "%s:%s" % (app, APP_USER_MANAGERS[app])
 
+def account_ops_requires_finding(app, group):
+    """None when `app`'s account-ops group names exactly its own manager role (ACCOUNT_OPS_REQUIRES == account_ops_requires),
+    else why not. The extension honours a membership only while the caller holds the role the group names, so a value
+    naming a weaker role (or another client's) would quietly weaken the check: report it; roles-setup restores it."""
+    have = ((group or {}).get("attributes") or {}).get(ACCOUNT_OPS_REQUIRES)
+    want = account_ops_requires(app)
+    if have == [want]:
+        return None
+    if not have:
+        return "%s is missing (the group grants nobody until roles-setup writes %r)" % (ACCOUNT_OPS_REQUIRES, want)
+    return "%s is %r, expected %r: run roles-setup" % (ACCOUNT_OPS_REQUIRES, have, [want])
+
 def all_scope_permission_findings(perms):
     """Names of fine-grained permissions over ALL groups or ALL users (no resources, or the type's own all-resources
     entry) that a policy other than the administrators-only one holds: such a permission also covers /operators and
@@ -1102,6 +1114,10 @@ def account_ops_guard(kc, fix):
         g, members = account_ops_members(kc, app)
         if not g:
             continue
+        why = account_ops_requires_finding(app, kc.api("GET", "/groups/%s" % g["id"]))
+        if why:                                          # report only: roles-setup is the fix
+            print("STIG-ACCOUNT-OPS-VIOLATION group=%s: %s (not fixed automatically)" % (account_ops_path(app), why), file=sys.stderr)
+            violations.append("group " + account_ops_path(app))
         for m_, why in account_ops_findings(kc, app, need, members, lambda uid: is_admin(kc, uid),
                                             lambda uid: need in effective_client_roles(kc, uid, app)):
             print("STIG-ACCOUNT-OPS-VIOLATION user=%s app=%s: %s%s" % (m_["username"], app, why, " - removed" if fix else ""),

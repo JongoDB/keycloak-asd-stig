@@ -246,7 +246,8 @@ and a `STIG-ACCOUNTS <op>` audit line. No answer carries an identifier beyond th
 `/operators/<app>-account-ops` (created by `idp-admin.py roles-setup` for every application with a `userManagerRole`)
 lets its members use exactly `reset-otp`, `reset-password`, `unlock`, `logout`, `link-cac`, `unlink-cac`, `replace-cac`
 and `status`, on accounts whose every group is in `/<app>/...`. Never on an IdP administrator, a `/roles` member,
-another account operator, or one of the application's own administrators (an account holding its manager role), and never `create`, `setup-email`, `membership` or `disable` (those stay with the user
+another account operator, or an administrator of ANY application (an account holding the manager role named on any
+`/operators/*-account-ops` group, its own application's or another's), and never `create`, `setup-email`, `membership` or `disable` (those stay with the user
 managers). A member holds no realm-management role and is not an IdP administrator: no promotion, no credential reset.
 
 - **Why a group of its own:** `/<app>/...` is the application's delegate's to write. If membership there (for example
@@ -259,7 +260,8 @@ managers). A member holds no realm-management role and is not an IdP administrat
 - **The role is re-checked at every call:** `roles-setup` writes `stig.account-ops.requires = <client>:<ROLE>` (the
   application's manager role) on `/operators/<app>-account-ops`, and stig-accounts honours the membership only while
   the caller holds that role. Losing it ends the authority at once; a group without the attribute grants nothing. After
-  installing an image with this check, run `roles-setup` so the attribute exists.
+  installing an image with this check, run `roles-setup` so the attribute exists. The guard reports a group whose attribute is missing or names
+  any other role (not fixed automatically; `roles-setup` restores it).
 - **The guard, every run:** a member who became an administrator, was disabled, or no longer holds the app's role is
   reported (`STIG-ACCOUNT-OPS-VIOLATION`) and, with `--fix`, removed; so is any member of an `/operators/*` group whose
   application is no longer configured. It also reports, without changing it, any fine-grained permission over ALL
