@@ -27,6 +27,17 @@ public final class RateLimitTest {
         t("a stored time beyond 4 h is capped", AccountsPolicy.rateLimit(100, NOW + 10 * 60 * MIN, NOW), 100);
         t("a stored value that is not a number: the base", AccountsPolicy.classroomActiveUntil("soon", NOW), null);
         t("a stored number: read", AccountsPolicy.classroomActiveUntil(String.valueOf(NOW + MIN), NOW), NOW + MIN);
+        // the classroom switch through the admin-API guard: a listed write (POST) and its state (GET), off unless listed
+        String P = AdminApiStepUp.ACCOUNT_ONBOARDING; long T = 2_000_000_000L;
+        java.util.List<String> cr = java.util.List.of("stig-accounts", "classroom");
+        t("guard: POST stig-accounts/classroom is classroom", AdminApiStepUp.writeOperation("POST", cr), "classroom");
+        t("classroom is a portal operation", AdminApiStepUp.PORTAL_OPERATIONS.contains("classroom"), true);
+        t("guard: classroom allowed when listed, fresh", AdminApiStepUp.decide(P, null, "classroom", "POST", cr, T - 10, T), AdminApiStepUp.Verdict.ALLOW);
+        t("guard: classroom refused when not listed", AdminApiStepUp.decide(P, null, "create", "POST", cr, T - 10, T), AdminApiStepUp.Verdict.REFUSE);
+        t("guard: classroom needs a fresh sign-in", AdminApiStepUp.decide(P, null, "classroom", "POST", cr, T - 3600, T), AdminApiStepUp.Verdict.STEP_UP);
+        t("guard: GET classroom allowed when listed", AdminApiStepUp.decide(P, null, "classroom", "GET", cr, T - 3600, T), AdminApiStepUp.Verdict.ALLOW);
+        t("guard: GET classroom refused when not listed", AdminApiStepUp.decide(P, null, "create", "GET", cr, T - 10, T), AdminApiStepUp.Verdict.REFUSE);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }
