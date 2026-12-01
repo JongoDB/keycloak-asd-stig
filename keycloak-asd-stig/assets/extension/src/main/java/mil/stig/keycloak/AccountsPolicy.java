@@ -289,6 +289,32 @@ final class AccountsPolicy {
         for (int i = c.length - 1; i > 0; i--) { int j = rnd.nextInt(i + 1); char x = c[i]; c[i] = c[j]; c[j] = x; }
         return new String(c);
     }
+    /** The realm attribute holding the sign-in page's "Request access" address; unset or invalid: no link. */
+    static final String REQUEST_ACCESS_URL = "stig.login.request-access-url";
+    /** The realm attribute holding the note under that link; unset: the theme's default sentence. */
+    static final String REQUEST_ACCESS_NOTE = "stig.login.request-access-note";
+    /** The "Request access" address to show, or null: a plain absolute https URL with a host, no user-info, no quote, angle
+     *  bracket, backslash or whitespace inside, at most 2048 characters. Anything else is not shown (fail closed). */
+    static String requestAccessUrl(String v) {
+        if (v == null) return null;
+        String u = v.trim();
+        if (u.isEmpty() || u.length() > 2048 || !u.startsWith("https://")) return null;
+        for (char c : u.toCharArray()) if (c <= ' ' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' || c == '`' || c > '~') return null;
+        try {
+            java.net.URI x = new java.net.URI(u);
+            if (x.getHost() == null || x.getHost().isEmpty() || x.getRawUserInfo() != null) return null;
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+        return u;
+    }
+    /** The note under the link, or null (the theme's default): plain text, no markup, at most 300 characters. */
+    static String requestAccessNote(String v) {
+        if (v == null) return null;
+        String n = v.trim();
+        if (n.isEmpty() || n.length() > 300 || n.indexOf('<') >= 0 || n.indexOf('>') >= 0) return null;
+        return n;
+    }
     /** The 409 of a card create: one message whichever of username, e-mail address or card is taken. */
     static final String CARD_CONFLICT = "username, e-mail address or card already in use";
     /** The rate window in seconds: a sliding hour (a slot frees itself this long after it was claimed). */

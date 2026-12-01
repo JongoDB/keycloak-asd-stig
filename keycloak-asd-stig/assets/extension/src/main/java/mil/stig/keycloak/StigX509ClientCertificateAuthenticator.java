@@ -301,6 +301,9 @@ public class StigX509ClientCertificateAuthenticator extends AbstractX509ClientCe
         boolean onCardPort = context.getUriInfo() != null && context.getUriInfo().getRequestUri().getPort() == port;
         LoginFormsProvider form = context.form()
                 .setAttribute("cardSignIn", action).setAttribute("cardSignInParams", params)
+                // "No account yet? Request access": the address and note come from the realm, shown only when valid
+                .setAttribute("requestAccessUrl", AccountsPolicy.requestAccessUrl(context.getRealm().getAttribute(AccountsPolicy.REQUEST_ACCESS_URL)))
+                .setAttribute("requestAccessNote", AccountsPolicy.requestAccessNote(context.getRealm().getAttribute(AccountsPolicy.REQUEST_ACCESS_NOTE)))
                 // another method only where there is one: this step is an ALTERNATIVE (a CAC-only realm has none)
                 .setAttribute("cardOther", hasOtherMethod(context))
                 .setAttribute("cardProbe", refresh.getScheme() + "://" + refresh.getRawAuthority() + "/realms/" + context.getRealm().getName()

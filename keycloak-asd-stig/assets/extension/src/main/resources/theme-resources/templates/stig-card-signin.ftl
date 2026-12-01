@@ -68,6 +68,13 @@
                    name="cancel" id="kc-card-other" type="submit" value="${msg("stigCardSignInOther")}"/>
         </form>
         </#if>
+        <#-- "No account yet? Request access": the realm's address (stig.login.request-access-url), shown only when valid -->
+        <#if requestAccessUrl?? && requestAccessUrl?has_content>
+        <div id="stig-request-access" class="stig-request-access">
+            <p><a id="stig-request-access-link" href="${requestAccessUrl}">${msg("stigRequestAccess")}</a></p>
+            <p id="stig-request-access-note" class="stig-request-access-note"><#if requestAccessNote?? && requestAccessNote?has_content>${requestAccessNote}<#else>${msg("stigRequestAccessNote")}</#if></p>
+        </div>
+        </#if>
         <script>
             (function () {
                 var f = document.getElementById("stig-card-signin"), b = document.getElementById("stig-card-blocked");

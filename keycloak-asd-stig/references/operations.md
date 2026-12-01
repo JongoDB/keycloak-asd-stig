@@ -91,6 +91,23 @@ inactivity clocks of existing users are preserved).
 5. Run `verify` and `e2e_check.py` (tested: 20/20 and clean verify after the upgrade).
 6. Re-check `references/keycloak-notes.md` against the release notes (build-time options, admin API, client-policy
    executors, theme page IDs, workflow syntax).
+7. Diff `assets/theme/dod-stig/login/login.ftl` against the new release's keycloak.v2 `login/login.ftl`: the override
+   carries two marked changes (the Request access link) and must be re-based on the new upstream file.
+
+### A "Request access" link on the sign-in pages (optional)
+
+The card sign-in page and the password page can show "No account yet? Request access" with a short note, for people
+who reach the IdP without an account. It is off until the realm names the address:
+
+| Realm attribute | Meaning |
+|---|---|
+| `stig.login.request-access-url` | the link's address: a plain absolute `https://` URL with a host (no user-info, quotes, angle brackets, whitespace or non-ASCII; at most 2048 characters). Anything else: no link. |
+| `stig.login.request-access-note` | optional, the sentence under the link (plain text, at most 300 characters, no markup); unset: the theme's default |
+
+Set them read-modify-write: GET the realm's attributes, add the key, PUT the whole map back. A realm update REPLACES the attributes map, so a PUT carrying one key deletes every other realm attribute. The link sits
+below the sign-in options, after the DoD Notice and Consent banner (which must be acknowledged first), and on no later
+page (OTP, required actions). The password page's link comes from a `dod-stig` override of keycloak.v2's `login.ftl`
+(two marked changes): **re-check it against keycloak.v2's `login.ftl` at every Keycloak upgrade (§7).**
 
 ## 8. Delegated account creation: allowed e-mail domains (stig-accounts)
 
