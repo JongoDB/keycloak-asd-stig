@@ -747,7 +747,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             UserModel u = p.user();
             boolean providerLinked = u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null
                     || session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent();
-            String why = AccountsPolicy.profileUpdateRefusal(body, providerLinked);
+            String why = AccountsPolicy.profileUpdateRefusal(body, providerLinked, false);
             if (why != null) return err(Response.Status.BAD_REQUEST, why);
             String first = body.containsKey("firstName") ? ((String) body.get("firstName")).trim() : null;
             String last = body.containsKey("lastName") ? ((String) body.get("lastName")).trim() : null;

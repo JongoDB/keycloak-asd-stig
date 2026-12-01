@@ -243,7 +243,7 @@ final class AccountsPolicy {
     static final java.util.Set<String> PROFILE_FIELDS = java.util.Set.of("firstName", "lastName", "email");
     /** Why a profile update is refused, or null: only PROFILE_FIELDS, at least one, each a string that passes create's own
      *  validation; and no e-mail change on an account tied to an identity provider (the provider owns that address). */
-    static String profileUpdateRefusal(java.util.Map<String, Object> body, boolean providerLinked) {
+    static String profileUpdateRefusal(java.util.Map<String, Object> body, boolean providerLinked, boolean inUse) {
         if (body == null || body.isEmpty()) return "the body names at least one of firstName, lastName, email";
         if (body.containsKey("username")) return "the username cannot be changed";
         if (!PROFILE_FIELDS.containsAll(body.keySet())) return "the only fields are firstName, lastName and email";
