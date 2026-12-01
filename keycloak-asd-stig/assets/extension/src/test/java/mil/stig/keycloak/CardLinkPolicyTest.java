@@ -35,6 +35,11 @@ public final class CardLinkPolicyTest {
         t("the old six-argument form is unchanged (holds a card: refused)",
                 none(AccountsPolicy.presentRefusal(null, "1111111111", "2222222222", false, false, true)), false);
 
+        // ---- a replace is re-checked at bind time: an account that became an IdP administrator is refused
+        t("replace: bind time, the account is now an IdP administrator: refused", none(AccountsPolicy.replaceBindRefusal(true, true)), false);
+        t("replace: bind time, not an administrator: allowed", none(AccountsPolicy.replaceBindRefusal(true, false)), true);
+        t("a plain link (not replace) is judged by the existing rules", none(AccountsPolicy.replaceBindRefusal(false, true)), true);
+
         // ---- unlink (portal): (hasCard, liveRequest, idpAdministrator)
         t("unlink: an account with a card may be unlinked", none(AccountsPolicy.portalUnlinkRefusal(true, false, false)), true);
         t("unlink: an account with only a pending request may be cleared", none(AccountsPolicy.portalUnlinkRefusal(false, true, false)), true);

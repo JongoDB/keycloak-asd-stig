@@ -123,6 +123,7 @@ final class AccountsPolicy {
             return "the card presented is the one the account already holds";
         return presentRefusal(expected, identity, null, boundElsewhere, reservedElsewhere, link);
     }
+    static String replaceBindRefusal(boolean replace, boolean idpAdministratorNow) { return null; }   // stub (red)
     /** Why an application page must not unlink this account's card (null: it may): it holds a card or a pending
      *  request to clear, and it is not an IdP administrator (whose card is for the IdP's operators alone). */
     static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator) {
