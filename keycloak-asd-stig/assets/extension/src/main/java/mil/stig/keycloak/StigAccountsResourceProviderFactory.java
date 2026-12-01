@@ -366,16 +366,20 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             // no password or OTP set-up, no set-up mail; the provider's FIRST sign-in binds it (PendingInviteLink).
             // Allowed only when the realm names the provider's domain (stig.accounts.entra-domain) and the address is in it.
             // "signIn": "password" (default) | "entra" | "cac" | ["entra", "cac"] (both on one account: the card is bound
-            // here, the provider's first sign-in binds the rest)
+            // here, the provider's first sign-in binds the rest) | ["cac", "password"] (a password with OTP set up by the usual
+            // mail, and the card as a NAMED LINK REQUEST: bound only when the holder, signed in, presents it - cardAtCreate)
             Object signInB = body == null ? null : body.get("signIn");
             List<String> methods = AccountsPolicy.signInMethods(signInB);
             if (methods == null) {
                 return err(Response.Status.BAD_REQUEST, "signIn must be password, " + AccountsPolicy.SIGN_IN_PROVIDER + ", "
-                        + AccountsPolicy.SIGN_IN_CARD + " or [" + AccountsPolicy.SIGN_IN_PROVIDER + ", " + AccountsPolicy.SIGN_IN_CARD + "]");
+                        + AccountsPolicy.SIGN_IN_CARD + ", [" + AccountsPolicy.SIGN_IN_PROVIDER + ", " + AccountsPolicy.SIGN_IN_CARD + "] or ["
+                        + AccountsPolicy.SIGN_IN_CARD + ", password]");
             }
             String signIn = String.join(",", methods);
             // a set-up link's lifetime means nothing without a set-up mail: refused rather than silently ignored
-            if (!methods.equals(List.of("password")) && (lifespanB != null))
+            boolean viaPassword = AccountsPolicy.passwordSetup(methods);
+            String cardMode = AccountsPolicy.cardAtCreate(methods);
+            if (!viaPassword && (lifespanB != null))
                 return err(Response.Status.BAD_REQUEST, "lifespan is only for a password account's set-up mail");
             boolean viaProvider = methods.contains(AccountsPolicy.SIGN_IN_PROVIDER);
             boolean viaCard = methods.contains(AccountsPolicy.SIGN_IN_CARD);
@@ -389,6 +393,16 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             if (viaCard && cardAttr == null) {
                 refused("create", "signIn cac: the realm's " + AccountsPolicy.CARD_ATTRIBUTE + " is unset or malformed");
                 return err(Response.Status.FORBIDDEN, "this realm does not create card accounts");
+            }
+            // card + password: the card becomes a link request, so the realm must take them (as link-cac requires) - refused
+            // here, before anything is created
+            String linkCardAttr = "link".equals(cardMode) ? x509CardAttribute() : null;
+            if ("link".equals(cardMode)) {
+                org.keycloak.models.RequiredActionProviderModel ra = realm.getRequiredActionProviderByAlias(PresentCardRequiredAction.ID);
+                if (linkCardAttr == null || !PresentCardRequiredAction.linkGuarded(session) || ra == null || !ra.isEnabled()) {
+                    refused("create", "signIn cac,password: the realm is not set up for card link requests");
+                    return err(Response.Status.FORBIDDEN, "this realm does not take card link requests");
+                }
             }
             if (viaProvider && !AccountsPolicy.providerDomainMatches(email, realm.getAttribute(AccountsPolicy.PROVIDER_DOMAIN))) {
                 refused("create", "signIn " + signIn + " for " + email + ": the realm's " + AccountsPolicy.PROVIDER_DOMAIN + " is "
@@ -446,10 +460,10 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             UserModel u = session.users().addUser(realm, username);
             u.setEnabled(true); u.setEmail(email); u.setEmailVerified(false); u.setFirstName(first); u.setLastName(last);
-            if (viaProvider || viaCard) {
-                u.addRequiredAction("TERMS_AND_CONDITIONS");          // no password, no OTP: the provider / the card signs in
+            if (viaPassword) {
+                SETUP_ACTIONS.forEach(u::addRequiredAction);           // a password (and OTP) to set up, card or not
             } else {
-                SETUP_ACTIONS.forEach(u::addRequiredAction);
+                u.addRequiredAction("TERMS_AND_CONDITIONS");          // no password, no OTP: the provider / the card signs in
             }
             if (viaProvider) u.setSingleAttribute(PendingInviteLink.PENDING_MARKER, PendingInviteLink.PENDING_VALUE);
             // a card account: the card is bound here, server-side (the delegate never writes the attribute). Accepted
@@ -458,24 +472,30 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             // Entra + card: the card is NOT bound here. It is only NAMED (pending), and bound when the account holder,
             // after their first Entra sign-in, presents that very card (PresentCardRequiredAction) - so a delegate who
             // names their own card for someone else's account gets nothing.
-            if (viaCard && !viaProvider) u.setSingleAttribute(cardAttr, edipi);
-            if (viaCard && viaProvider) u.setSingleAttribute(cardAttr + AccountsPolicy.PENDING_SUFFIX, edipi);
+            if ("bind".equals(cardMode)) u.setSingleAttribute(cardAttr, edipi);
+            if ("invite".equals(cardMode)) u.setSingleAttribute(cardAttr + AccountsPolicy.PENDING_SUFFIX, edipi);
+            if ("link".equals(cardMode)) {                      // card + password: a named LINK REQUEST, never a bind here
+                u.setSingleAttribute(AccountsPolicy.LINK_ATTRIBUTE, String.valueOf(Time.currentTimeMillis()));
+                u.setSingleAttribute(linkCardAttr + AccountsPolicy.PENDING_SUFFIX, edipi);
+            }
             u.setSingleAttribute(AccountsPolicy.SIGNIN_METHODS, signIn);
             u.joinGroup(g);
             u.setSingleAttribute(CREATED_BY, caller() + " " + Time.currentTimeMillis());   // read by the operator's tooling
             Map<String, Object> rep = new LinkedHashMap<>();
             rep.put("id", u.getId()); rep.put("username", username); rep.put("email", email); rep.put("group", g.getId());
-            if (viaProvider || viaCard) rep.put("signIn", methods.size() == 1 ? methods.get(0) : methods);
+            if (viaProvider || viaCard) rep.put("signIn", methods.size() == 1 ? methods.get(0) : methods);   // incl. [cac, password]
             if (viaCard) rep.put("card", AccountsPolicy.maskEdipi(edipi));
+            if ("link".equals(cardMode)) rep.put("cardBinds", "when the holder presents it after their own sign-in (link request, "
+                    + AccountsPolicy.LINK_DAYS + " days)");
             if (ref != null) rep.put("reference", ref);
             adminEvent.operation(OperationType.CREATE).resource(ResourceType.USER).resourcePath("users", u.getId()).representation(rep).success();
             LOG.infof("STIG-ACCOUNTS created realm=%s caller=%s user=%s group=%s%s%s", realm.getName(), caller(), username, groupPath,
                     (viaCard || viaProvider ? " signIn=" + signIn : "") + (viaCard ? " card=" + AccountsPolicy.maskEdipi(edipi) : ""), refSuffix(ref));
             Map<String, Object> out = new LinkedHashMap<>(rep);
-            if (viaProvider || viaCard) {
-                out.put("setupEmail", "none");                       // nothing to set up: the provider / the card signs in
+            if (viaPassword) {
+                out.put("setupEmail", sendSetup(u, lifespan, ref) ? "sent" : "failed");   // password only, or card + password
             } else {
-                out.put("setupEmail", sendSetup(u, lifespan, ref) ? "sent" : "failed");
+                out.put("setupEmail", "none");                       // nothing to set up: the provider / the card signs in
             }
             return Response.status(Response.Status.CREATED).entity(out).type(MediaType.APPLICATION_JSON).build();
         }
@@ -652,6 +672,116 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             audited("reset-password", u, new LinkedHashMap<>(Map.of("actions", List.of("UPDATE_PASSWORD"), "email", "sent")), p.ref());
             return ok(Map.of("email", "sent"));
+        }
+
+        /** enable: the mirror of disable, for an account an administrator disabled (or the STIG inactivity rule did). Brute-force
+         *  lockouts are unlock's: enabling does not clear failure counts. Account-wide, so the target rules apply in full. */
+        @POST @Path("users/{id}/enable")
+        public Response enable(@PathParam("id") String id, @QueryParam("reference") String refQ) {
+            Pre p = pre("enable", id, refQ, true);
+            if (p.refused() != null) return p.refused();
+            UserModel u = p.user();
+            if (u.isEnabled()) return ok(Map.of("enabled", true, "changed", false));    // already enabled: nothing changes
+            if (!portalRate("enable")) return err(Response.Status.TOO_MANY_REQUESTS, "too many accounts enabled this hour");
+            u.setEnabled(true);
+            audited("enable", u, new LinkedHashMap<>(Map.of("enabled", true)), p.ref());
+            return ok(Map.of("enabled", true, "changed", true));
+        }
+
+        /** require-otp: the authenticator set-up (CONFIGURE_TOTP) at the next sign-in, for an account with no OTP yet. A
+         *  no-op (no event) when it has one or the action is already there. Account-wide. */
+        @POST @Path("users/{id}/require-otp")
+        public Response requireOtp(@PathParam("id") String id, @QueryParam("reference") String refQ) {
+            Pre p = pre("require-otp", id, refQ, true);
+            if (p.refused() != null) return p.refused();
+            UserModel u = p.user();
+            boolean enrolled = u.credentialManager().getStoredCredentialsByTypeStream(OTPCredentialModel.TYPE).findAny().isPresent();
+            java.util.Set<String> actions = u.getRequiredActionsStream().collect(Collectors.toSet());
+            if (!AccountsPolicy.otpRequiredActionNeeded(enrolled, actions)) return ok(Map.of("required", true, "changed", false));
+            if (!portalRate("require-otp")) return err(Response.Status.TOO_MANY_REQUESTS, "too many authenticator requirements this hour");
+            u.addRequiredAction("CONFIGURE_TOTP");
+            audited("require-otp", u, new LinkedHashMap<>(Map.of("requiredAction", "CONFIGURE_TOTP")), p.ref());
+            return ok(Map.of("required", true, "changed", true));
+        }
+
+        /** temp-password: a server-generated temporary password, set with UPDATE_PASSWORD (the holder must change it at
+         *  their next sign-in), checked against the realm's own policy, returned ONCE in this answer and nowhere else: not
+         *  in a log line, an admin event or the audit (they record only that one was set). Account-wide. */
+        @POST @Path("users/{id}/temp-password")
+        public Response tempPassword(@PathParam("id") String id, @QueryParam("reference") String refQ) {
+            Pre p = pre("temp-password", id, refQ, true);
+            if (p.refused() != null) return p.refused();
+            UserModel u = p.user();
+            String tpWhy = AccountsPolicy.tempPasswordRefusal(u.isEnabled(), hasCredential(u, PasswordCredentialModel.TYPE));
+            if (tpWhy != null) {
+                refused("temp-password", "account " + u.getUsername() + ": " + tpWhy);
+                return err(Response.Status.CONFLICT, tpWhy);
+            }
+            if (!portalRate("temp-password")) return err(Response.Status.TOO_MANY_REQUESTS, "too many temporary passwords this hour");
+            org.keycloak.policy.PasswordPolicyManagerProvider pm = session.getProvider(org.keycloak.policy.PasswordPolicyManagerProvider.class);
+            java.security.SecureRandom rnd = new java.security.SecureRandom();
+            String pw = null;
+            for (int i = 0; i < 5 && pw == null; i++) {          // the realm policy has the last word (history, username, e-mail)
+                String c = AccountsPolicy.tempPassword(rnd);
+                if (pm == null || pm.validate(realm, u, c) == null) pw = c;
+            }
+            if (pw == null) {
+                refused("temp-password", "no generated password met the realm's policy");
+                return err(Response.Status.CONFLICT, "the realm's password policy refused every generated password");
+            }
+            u.credentialManager().updateCredential(org.keycloak.models.UserCredentialModel.password(pw, false));
+            u.addRequiredAction(UserModel.RequiredAction.UPDATE_PASSWORD);
+            audited("temp-password", u, new LinkedHashMap<>(Map.of("temporaryPassword", "set", "updatePasswordRequired", true)), p.ref());
+            return Response.ok(Map.of("password", pw, "updatePasswordRequired", true)).type(MediaType.APPLICATION_JSON)
+                    .header("Cache-Control", "no-store").header("Pragma", "no-cache").build();
+        }
+
+        /** update-profile: first name, last name and/or e-mail (POST users/{id}/profile - a POST, not a PATCH: the admin REST's
+         *  CORS preflight allows GET, PUT, POST and DELETE only). The username never changes. A new e-mail
+         *  must pass the caller's e-mail domains (as create) and not belong to another account, and is set unverified; an
+         *  account tied to an identity provider keeps the provider's address. Account-wide. */
+        @POST @Path("users/{id}/profile") @Consumes(MediaType.APPLICATION_JSON)
+        public Response updateProfile(@PathParam("id") String id, @QueryParam("reference") String refQ, Map<String, Object> body) {
+            Pre p = pre("update-profile", id, refQ, true);
+            if (p.refused() != null) return p.refused();
+            UserModel u = p.user();
+            // a card is looked for under BOTH attributes: the realm's (create's bind and invite) and the X.509 step's (create's
+            // card-and-password link request, link-cac, the present-card step), so neither path's card is missed
+            java.util.List<String> cas = new java.util.ArrayList<>();
+            for (String c : new String[] {AccountsPolicy.cardAttribute(realm.getAttribute(AccountsPolicy.CARD_ATTRIBUTE)), x509CardAttribute()})
+                if (c != null && !cas.contains(c)) cas.add(c);
+            boolean pendingCard = cas.stream().anyMatch(c -> u.getFirstAttribute(c + AccountsPolicy.PENDING_SUFFIX) != null);
+            boolean boundCard = cas.stream().anyMatch(c -> u.getFirstAttribute(c) != null && !u.getFirstAttribute(c).isBlank());
+            boolean providerTied = AccountsPolicy.providerTied(u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null,
+                    session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
+                    u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null, pendingCard);
+            boolean inUse = AccountsPolicy.accountInUse(u.credentialManager().getStoredCredentialsStream().findAny().isPresent(), boundCard);
+            String why = AccountsPolicy.profileUpdateRefusal(body, u.getEmail(), providerTied, inUse);
+            if (why != null) return err(Response.Status.BAD_REQUEST, why);
+            String first = body.containsKey("firstName") ? ((String) body.get("firstName")).trim() : null;
+            String last = body.containsKey("lastName") ? ((String) body.get("lastName")).trim() : null;
+            String email = body.containsKey("email") ? ((String) body.get("email")).trim().toLowerCase(java.util.Locale.ROOT) : null;
+            if ((first != null && !profileNameValid(first, "firstName")) || (last != null && !profileNameValid(last, "lastName")))
+                return err(Response.Status.BAD_REQUEST, "firstName and lastName: a person's name, no links or markup");
+            if (!portalRate("update-profile")) return err(Response.Status.TOO_MANY_REQUESTS, "too many profile updates this hour");
+            if (email != null && !email.equalsIgnoreCase(String.valueOf(u.getEmail()))) {
+                String domains = emailDomains();
+                if (!AccountsPolicy.emailDomainAllowed(email, domains)) {
+                    refused("update-profile", "the new e-mail's domain is not in " + domains);
+                    return err(Response.Status.FORBIDDEN, "e-mail domain not allowed for this caller");
+                }
+                UserModel other = session.users().getUserByEmail(realm, email);
+                if (other != null && !other.getId().equals(u.getId())) return err(Response.Status.CONFLICT, "that e-mail address is already in use");
+            } else {
+                email = null;                                    // unchanged: nothing to write
+            }
+            Map<String, Object> changed = new LinkedHashMap<>();
+            if (first != null && !first.equals(u.getFirstName())) { u.setFirstName(first); changed.put("firstName", "changed"); }
+            if (last != null && !last.equals(u.getLastName())) { u.setLastName(last); changed.put("lastName", "changed"); }
+            if (email != null) { u.setEmail(email); u.setEmailVerified(false); changed.put("email", "changed"); }
+            if (changed.isEmpty()) return ok(Map.of("changed", java.util.List.of()));
+            audited("update-profile", u, changed, p.ref());
+            return ok(Map.of("changed", new java.util.ArrayList<>(changed.keySet())));
         }
 
         @POST @Path("users/{id}/unlock")

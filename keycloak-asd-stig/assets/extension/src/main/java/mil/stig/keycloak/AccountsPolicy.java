@@ -194,21 +194,100 @@ final class AccountsPolicy {
         return null;
     }
     /** The sign-in methods a create asks for, sorted; null when invalid. "signIn" absent: password (set-up mail); a
-     *  string: "password", "entra" or "cac"; a list: entra and/or cac, in any order, each once - an empty list, a
-     *  duplicate, "password" or anything else in a list is invalid. */
+     *  string: "password", "entra" or "cac"; a list, in any order, each once: [entra], [cac], [cac, entra] or
+     *  [cac, password] (a card AND a password with OTP on one account; the browser flow offers either). Anything else -
+     *  an empty list, a duplicate, password alone in a list, password with entra, three methods - is invalid. */
     static java.util.List<String> signInMethods(Object v) {
         java.util.TreeSet<String> m = new java.util.TreeSet<>();
         if (v == null) m.add("password");
         else if (v instanceof String s) m.add(s.trim());
         else if (v instanceof java.util.Collection<?> c && !c.isEmpty() && c.size() <= 2) {
             for (Object x : c) {
-                if (!(x instanceof String s) || !m.add(s.trim()) || s.trim().equals("password")) return null;
+                if (!(x instanceof String s) || !m.add(s.trim())) return null;
             }
         } else return null;
         java.util.List<String> out = new java.util.ArrayList<>(m);
+        if (v instanceof java.util.Collection<?> && out.equals(java.util.List.of("password"))) return null;   // the string form says it
         if (out.equals(java.util.List.of("password")) || out.equals(java.util.List.of(SIGN_IN_CARD))
-                || out.equals(java.util.List.of(SIGN_IN_PROVIDER)) || out.equals(java.util.List.of(SIGN_IN_CARD, SIGN_IN_PROVIDER))) return out;
+                || out.equals(java.util.List.of(SIGN_IN_PROVIDER)) || out.equals(java.util.List.of(SIGN_IN_CARD, SIGN_IN_PROVIDER))
+                || out.equals(java.util.List.of(SIGN_IN_CARD, "password"))) return out;
         return null;
+    }
+    /** Whether a create with these methods sets up a password (the set-up mail, its lifespan, the password and OTP
+     *  required actions): exactly when "password" is among them. */
+    static boolean passwordSetup(java.util.List<String> methods) { return methods != null && methods.contains("password"); }
+    /** What a create does with the card it names: "bind" (card only: bound now - the accepted card-account case), "invite"
+     *  (provider + card: left pending until the holder, after their provider sign-in, presents it), "link" (card + password:
+     *  a named link request - bound only when the holder, signed in with their own password and OTP, presents that card;
+     *  binding it at create would let a delegate's own card be a hidden second way into a real person's working account),
+     *  "none" (no card). */
+    static String cardAtCreate(java.util.List<String> methods) {
+        if (methods == null || !methods.contains(SIGN_IN_CARD)) return "none";
+        if (methods.contains(SIGN_IN_PROVIDER)) return "invite";
+        if (methods.contains("password")) return "link";
+        return "bind";
+    }
+    /** require-otp adds CONFIGURE_TOTP only when the account has no OTP credential and does not already have the action. */
+    static boolean otpRequiredActionNeeded(boolean otpEnrolled, java.util.Set<String> requiredActions) {
+        return !otpEnrolled && (requiredActions == null || !requiredActions.contains("CONFIGURE_TOTP"));
+    }
+    /** Why a temporary password is refused, or null. It REPLACES an existing password and never adds one: giving a card-only
+     *  or provider-only account a password would add a sign-in method (a downgrade), which is a methods change, not a reset
+     *  - the same gate as reset-password. An account still being set up has no password either: that is setup-email's. */
+    static String tempPasswordRefusal(boolean enabled, boolean hasPassword) {
+        if (!enabled) return "the account is disabled: enable it first";
+        if (!hasPassword) return "the account has no password (still being set up: setup-email; card or provider only: not a password account)";
+        return null;
+    }
+    /** Whether an account is tied to an identity provider for the e-mail rule: a binding, a federated link, a pending
+     *  provider invite (bound BY E-MAIL at the first provider sign-in) or a pending card. Any one is enough. */
+    static boolean providerTied(boolean binding, boolean federated, boolean pendingInvite, boolean pendingCard) {
+        return binding || federated || pendingInvite || pendingCard;
+    }
+    /** Whether an account is in use for the e-mail rule: ANY stored credential (as setup-email judges it - password, OTP,
+     *  WebAuthn ...) or a bound card (a card-only account signs in with no stored credential at all). */
+    static boolean accountInUse(boolean anyStoredCredential, boolean cardBound) { return anyStoredCredential || cardBound; }
+    /** The fields update-profile may change. The username is immutable (it is the account's identity everywhere). */
+    static final java.util.Set<String> PROFILE_FIELDS = java.util.Set.of("firstName", "lastName", "email");
+    /** Why a profile update is refused, or null: only PROFILE_FIELDS, at least one, each a string that passes create's own
+     *  validation. The e-mail is the account's recovery channel and, for a provider invite, the key its first sign-in binds
+     *  by, so it changes here only for an account still being set up (no password, no OTP: `inUse` false) that is tied to no
+     *  identity provider (`providerTied`: a binding, a federated link, a pending provider invite or a pending card).
+     *  Otherwise the address changes through the IdP team - a delegate must not redirect resets or an invite to an
+     *  address they hold. */
+    static String profileUpdateRefusal(java.util.Map<String, Object> body, String currentEmail, boolean providerLinked, boolean inUse) {
+        if (body == null || body.isEmpty()) return "the body names at least one of firstName, lastName, email";
+        if (body.containsKey("username")) return "the username cannot be changed";
+        if (!PROFILE_FIELDS.containsAll(body.keySet())) return "the only fields are firstName, lastName and email";
+        for (java.util.Map.Entry<String, Object> e : body.entrySet()) {
+            if (!(e.getValue() instanceof String v)) return e.getKey() + " must be a string";
+            if (e.getKey().equals("email") ? !validEmail(v.trim()) : !validName(v)) return "invalid " + e.getKey();
+        }
+        // only a CHANGE of address meets the two rules below: the address as it is (any case, any surrounding spaces) passes, so
+        // a form that posts every field works for an account in use
+        boolean emailChanges = body.containsKey("email") && !((String) body.get("email")).trim().equalsIgnoreCase(currentEmail == null ? "" : currentEmail.trim());
+        if (emailChanges && providerLinked) return "the e-mail address of an account tied to an identity provider (or invited through one) does not change here: ask the IdP team";
+        if (emailChanges && inUse) return "the e-mail address of an account in use does not change here (it receives the account's resets): ask the IdP team";
+        return null;
+    }
+    /** A temporary password's length: above the STIG realm's 15-character minimum. */
+    static final int TEMP_PASSWORD_LENGTH = 20;
+    /** The special characters a temporary password draws from: printable, unambiguous in a monospace font, no quotes. */
+    static final String TEMP_PASSWORD_SPECIALS = "!#$%&*+-=?@^_~";
+    private static final String TEMP_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ", TEMP_LOWER = "abcdefghijkmnpqrstuvwxyz", TEMP_DIGITS = "23456789";
+    /** A temporary password: TEMP_PASSWORD_LENGTH characters with at least one upper case letter, lower case letter, digit and
+     *  special (the realm policy's classes), the rest from all four, shuffled; look-alikes (I, l, O, 0, 1) left out. The
+     *  caller still checks it against the realm's own password policy before setting it. */
+    static String tempPassword(java.security.SecureRandom rnd) {
+        String all = TEMP_UPPER + TEMP_LOWER + TEMP_DIGITS + TEMP_PASSWORD_SPECIALS;
+        char[] c = new char[TEMP_PASSWORD_LENGTH];
+        c[0] = TEMP_UPPER.charAt(rnd.nextInt(TEMP_UPPER.length()));
+        c[1] = TEMP_LOWER.charAt(rnd.nextInt(TEMP_LOWER.length()));
+        c[2] = TEMP_DIGITS.charAt(rnd.nextInt(TEMP_DIGITS.length()));
+        c[3] = TEMP_PASSWORD_SPECIALS.charAt(rnd.nextInt(TEMP_PASSWORD_SPECIALS.length()));
+        for (int i = 4; i < c.length; i++) c[i] = all.charAt(rnd.nextInt(all.length()));
+        for (int i = c.length - 1; i > 0; i--) { int j = rnd.nextInt(i + 1); char x = c[i]; c[i] = c[j]; c[j] = x; }
+        return new String(c);
     }
     /** The realm attribute holding the sign-in page's "Request access" address; unset or invalid: no link. */
     static final String REQUEST_ACCESS_URL = "stig.login.request-access-url";
