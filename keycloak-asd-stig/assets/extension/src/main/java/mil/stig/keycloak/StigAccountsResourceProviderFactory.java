@@ -745,13 +745,17 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             Pre p = pre("update-profile", id, refQ, true);
             if (p.refused() != null) return p.refused();
             UserModel u = p.user();
-            String ca = AccountsPolicy.cardAttribute(realm.getAttribute(AccountsPolicy.CARD_ATTRIBUTE));
+            // a card is looked for under BOTH attributes: the realm's (create's bind and invite) and the X.509 step's (create's
+            // card-and-password link request, link-cac, the present-card step), so neither path's card is missed
+            java.util.List<String> cas = new java.util.ArrayList<>();
+            for (String c : new String[] {AccountsPolicy.cardAttribute(realm.getAttribute(AccountsPolicy.CARD_ATTRIBUTE)), x509CardAttribute()})
+                if (c != null && !cas.contains(c)) cas.add(c);
+            boolean pendingCard = cas.stream().anyMatch(c -> u.getFirstAttribute(c + AccountsPolicy.PENDING_SUFFIX) != null);
+            boolean boundCard = cas.stream().anyMatch(c -> u.getFirstAttribute(c) != null && !u.getFirstAttribute(c).isBlank());
             boolean providerTied = AccountsPolicy.providerTied(u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null,
                     session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
-                    u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null,
-                    ca != null && u.getFirstAttribute(ca + AccountsPolicy.PENDING_SUFFIX) != null);
-            boolean inUse = AccountsPolicy.accountInUse(u.credentialManager().getStoredCredentialsStream().findAny().isPresent(),
-                    ca != null && u.getFirstAttribute(ca) != null && !u.getFirstAttribute(ca).isBlank());
+                    u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null, pendingCard);
+            boolean inUse = AccountsPolicy.accountInUse(u.credentialManager().getStoredCredentialsStream().findAny().isPresent(), boundCard);
             String why = AccountsPolicy.profileUpdateRefusal(body, u.getEmail(), providerTied, inUse);
             if (why != null) return err(Response.Status.BAD_REQUEST, why);
             String first = body.containsKey("firstName") ? ((String) body.get("firstName")).trim() : null;

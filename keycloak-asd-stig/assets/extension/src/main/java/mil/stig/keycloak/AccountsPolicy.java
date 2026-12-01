@@ -255,7 +255,7 @@ final class AccountsPolicy {
      *  identity provider (`providerTied`: a binding, a federated link, a pending provider invite or a pending card).
      *  Otherwise the address changes through the IdP team - a delegate must not redirect resets or an invite to an
      *  address they hold. */
-    static String profileUpdateRefusal(java.util.Map<String, Object> body, String currentEmail, boolean providerLinked, boolean inUse) {   // currentEmail unused (red)
+    static String profileUpdateRefusal(java.util.Map<String, Object> body, String currentEmail, boolean providerLinked, boolean inUse) {
         if (body == null || body.isEmpty()) return "the body names at least one of firstName, lastName, email";
         if (body.containsKey("username")) return "the username cannot be changed";
         if (!PROFILE_FIELDS.containsAll(body.keySet())) return "the only fields are firstName, lastName and email";
@@ -263,8 +263,11 @@ final class AccountsPolicy {
             if (!(e.getValue() instanceof String v)) return e.getKey() + " must be a string";
             if (e.getKey().equals("email") ? !validEmail(v.trim()) : !validName(v)) return "invalid " + e.getKey();
         }
-        if (body.containsKey("email") && providerLinked) return "the e-mail address of an account tied to an identity provider (or invited through one) does not change here: ask the IdP team";
-        if (body.containsKey("email") && inUse) return "the e-mail address of an account in use does not change here (it receives the account's resets): ask the IdP team";
+        // only a CHANGE of address meets the two rules below: the address as it is (any case, any surrounding spaces) passes, so
+        // a form that posts every field works for an account in use
+        boolean emailChanges = body.containsKey("email") && !((String) body.get("email")).trim().equalsIgnoreCase(currentEmail == null ? "" : currentEmail.trim());
+        if (emailChanges && providerLinked) return "the e-mail address of an account tied to an identity provider (or invited through one) does not change here: ask the IdP team";
+        if (emailChanges && inUse) return "the e-mail address of an account in use does not change here (it receives the account's resets): ask the IdP team";
         return null;
     }
     /** A temporary password's length: above the STIG realm's 15-character minimum. */
