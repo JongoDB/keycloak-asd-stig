@@ -131,8 +131,14 @@ final class AccountsPolicy {
     }
     /** Why an application page must not unlink this account's card (null: it may): it holds a card or a pending
      *  request to clear, and it is not an IdP administrator (whose card is for the IdP's operators alone). */
-    static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator, boolean canSignInOtherwise) {   // canSignInOtherwise: not yet used (red)
-        return portalUnlinkRefusal(hasCard, liveRequest, idpAdministrator);
+    /** As below, and: removing the card of an account that has no other way to sign in (no password, no identity
+     *  provider link) would leave it unable to sign in at all - refused; replace the card, or disable the account. */
+    static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator, boolean canSignInOtherwise) {
+        String why = portalUnlinkRefusal(hasCard, liveRequest, idpAdministrator);
+        if (why != null) return why;
+        if (hasCard && !canSignInOtherwise)
+            return "the account signs in only with this card: removing it would leave no way to sign in (replace the card, or disable the account)";
+        return null;
     }
     static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator) {
         if (idpAdministrator) return "an IdP administrator's card is changed by the IdP's operators only";

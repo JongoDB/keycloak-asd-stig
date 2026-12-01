@@ -704,7 +704,9 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     link = u.getFirstAttribute(AccountsPolicy.LINK_ATTRIBUTE);
             boolean hasCard = card != null && !card.isBlank();
             boolean request = (pending != null && !pending.isBlank()) || (link != null && !link.isBlank());
-            String why = AccountsPolicy.portalUnlinkRefusal(hasCard, request, PresentCardRequiredAction.idpAdministrator(realm, u));
+            boolean otherwise = hasCredential(u, PasswordCredentialModel.TYPE) || u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null
+                    || session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent();
+            String why = AccountsPolicy.portalUnlinkRefusal(hasCard, request, PresentCardRequiredAction.idpAdministrator(realm, u), otherwise);
             if (why != null) {
                 refused("unlink-cac", "account " + u.getUsername() + ": " + why);
                 return err(Response.Status.CONFLICT, why);
