@@ -40,6 +40,11 @@ public final class RateLimitTest {
         t("guard: GET classroom allowed when listed", AdminApiStepUp.decide(P, null, "classroom", "GET", cr, T - 3600, T), AdminApiStepUp.Verdict.ALLOW);
         t("guard: GET classroom refused when not listed", AdminApiStepUp.decide(P, null, "create", "GET", cr, T - 10, T), AdminApiStepUp.Verdict.REFUSE);
 
+        // inside the extension too (not only the HTTP filter): the client must list classroom, like every portal operation
+        t("portal gate: classroom listed", AccountsPolicy.portalRefusal(AdminApiStepUp.ACCOUNT_ONBOARDING, "create,classroom", "classroom"), null);
+        t("portal gate: classroom not listed", AccountsPolicy.portalRefusal(AdminApiStepUp.ACCOUNT_ONBOARDING, "create", "classroom") != null, true);
+        t("portal gate: a client without the onboarding profile", AccountsPolicy.portalRefusal(null, "classroom", "classroom") != null, true);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }

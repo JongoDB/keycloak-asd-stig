@@ -557,18 +557,27 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
          *  write's authentication is recent enough (else 401 - checked here as well as in AdminApiGuardFilter, so a path
          *  the filter classified differently still cannot skip it), the reference is valid (else 400), and the target is
          *  an account the caller manages that is no administrator (else 403, the same answer as for no such account). */
-        private Pre pre(String op, String id, String refQ, boolean write) {
+        /** The checks every portal operation makes before anything else, with or without a target account: the client lists
+         *  the operation (its onboarding profile), and a write rests on an authentication within the client's max-auth-age.
+         *  The refusal to answer with, or null. */
+        private Response gate(String op, boolean write) {
             ClientModel c = client();
             String why = AccountsPolicy.portalRefusal(c == null ? null : c.getAttribute(AdminApiStepUp.PROFILE_ATTR),
                     c == null ? null : c.getAttribute(AdminApiStepUp.OPS_ATTR), op);
-            if (why != null) { refused(op, why); return new Pre(err(Response.Status.FORBIDDEN, "not allowed"), null, null); }
+            if (why != null) { refused(op, why); return err(Response.Status.FORBIDDEN, "not allowed"); }
             if (write) {
                 Long at = auth.adminAuth().getToken() == null ? null : auth.adminAuth().getToken().getAuth_time();
                 if (!AdminApiStepUp.fresh(at, AdminApiStepUp.maxAge(c.getAttribute(AdminApiStepUp.MAX_AGE_ATTR)), Time.currentTime())) {
                     refused(op, "the authentication behind the token is older than the client's max-auth-age");
-                    return new Pre(stepUp(), null, null);
+                    return stepUp();
                 }
             }
+            return null;
+        }
+
+        private Pre pre(String op, String id, String refQ, boolean write) {
+            Response g = gate(op, write);
+            if (g != null) return new Pre(g, null, null);
             String ref = AccountsPolicy.reference(refQ);
             if ("".equals(ref)) return new Pre(err(Response.Status.BAD_REQUEST, "reference must be 1-64 of A-Z a-z 0-9 . _ : -"), null, null);
             UserModel u = target(id, op);
@@ -682,6 +691,8 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
          *  delegation covers the app's tree. Stored on /operators/<app>-account-ops (never the realm), audited. */
         @POST @Path("classroom") @Consumes(MediaType.APPLICATION_JSON)
         public Response classroom(@QueryParam("app") String app, Map<String, Object> body) {
+            Response g = gate("classroom", true);                // listed by the client, and a fresh sign-in (a write)
+            if (g != null) return g;
             GroupModel og = classroomGroup(app);
             if (og == null) return err(Response.Status.FORBIDDEN, "not allowed");
             if (!classroomAllowed(app)) { refused("classroom", "not an administrator of " + app); return err(Response.Status.FORBIDDEN, "not allowed"); }
@@ -703,6 +714,8 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
 
         @GET @Path("classroom")
         public Response classroomState(@QueryParam("app") String app) {
+            Response g = gate("classroom", false);               // listed by the client (a read: no step-up)
+            if (g != null) return g;
             GroupModel og = classroomGroup(app);
             if (og == null || !classroomAllowed(app)) return err(Response.Status.FORBIDDEN, "not allowed");
             Long until = AccountsPolicy.classroomActiveUntil(og.getFirstAttribute(AccountsPolicy.CLASSROOM_UNTIL), Time.currentTimeMillis());
