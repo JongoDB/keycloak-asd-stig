@@ -236,6 +236,10 @@ same answer as for no such account).
 | `unlink-cac` | `DELETE stig-accounts/users/{id}/cac` | the account's card, its pending card and any link request are removed, and every session ends (a session opened with the card does not outlive it) | 200 `{"unlinked": bool, "requestCleared": bool, "sessionsEnded": n}`; 409 nothing to unlink, an IdP administrator, a card-only account (no password and no identity-provider link: removing the card would leave no way to sign in; replace-cac cannot help either, since the holder cannot sign in to present a new card. The IdP's operators replace it with `idp-admin.py link-cac <user> --replace --bind-edipi --confirm-direct-bind`, typing the EDIPI at the prompt after verifying the card and its holder, or disable the account) |
 | `replace-cac` | `PUT stig-accounts/users/{id}/cac`, body `{}` or `{"edipi": "<10 digits>"}` | a link request that may bind OVER the account's card (`stig_card_link` = `"<ms> replace"`). The old card keeps working until the holder presents the new one at the next sign-in; the present-card step then swaps it in one write and ends the account's other sessions | 200 `{"requested": true, "card": "any"\|"named", "days": 7, "replace": true}`; 409 no card to replace (use link-cac), the card it already holds, a request already pending, an invitation's pending card, disabled, cannot sign in, card held elsewhere, an IdP administrator |
 | `status` | `GET .../{id}/status`, `GET stig-accounts/users/status?id=..` | read only; at most 60 calls per caller per minute (a page of up to 50 counts once): 429 | `{id, username, enabled, locked, passwordSet, otpEnrolled, cardBound, cardPending, entraLinked, canSignInWithoutCard, activeSessions}` (`canSignInWithoutCard`: a password, a non-blank Entra binding or an identity-provider link, the rule unlink-cac and replace-cac use for a card-only account; `entraLinked`: a federated link only); the list form `{"accounts": [...], "refused": [ids]}` |
+| `enable` | `POST .../enable` | re-enables a disabled account (the mirror of `disable`). It does NOT clear brute-force failures (that is `unlock`). | 200 `{"enabled": true, "changed": true\|false}` (already enabled: no event); rate-limited per caller: 429 |
+| `require-otp` | `POST .../require-otp` | adds `CONFIGURE_TOTP` when the account has no OTP credential and the action is not already there. | 200 `{"required": true, "changed": true\|false}` (nothing to add: no event); 429 |
+| `temp-password` | `POST .../temp-password` | a server-generated temporary password (20 characters, every policy class, look-alikes left out), checked against the realm's own policy, set with `UPDATE_PASSWORD`. Never in a log line, an admin event or the audit: they record only that one was set. It replaces a password and never adds a sign-in method. | 200 `{"password": "...", "updatePasswordRequired": true}` ONCE, with `Cache-Control: no-store`; 409 a disabled account, or one with no password (card-only, provider-only, still being set up); 409 if the policy refused every draw; 429 |
+| `update-profile` | `POST .../profile`, body any of `{"firstName", "lastName", "email"}` | the username never changes. Names pass create's validation; a new e-mail is set unverified. An account tied to an identity provider (an Entra binding or a federated link) keeps the provider's address. A POST, not a PATCH: the admin REST's CORS preflight allows GET, PUT, POST and DELETE. The audit records which fields changed, not their values. | 200 `{"changed": [...]}`; 400 another field, a username, a non-string, a bad name or address, or an e-mail on a provider-linked account; 403 the e-mail's domain is not the caller's; 409 the address belongs to another account; 429 |
 
 Every portal write: at most 20 per caller and operation in any 60 minutes (429), an optional `?reference=` (never
 ten digits in a row, for every `stig-accounts` call: 400), one admin
@@ -346,6 +350,16 @@ creates with one card cannot both pass), is a 409 with one generic message. Malf
 endpoint applies unchanged (the caller's groups, e-mail domains, the admin-API profile's step-up and `create` operation,
 the hourly limit, which a 409 also spends). The EDIPI never appears in full in a log line, an admin event or the answer
 (`******1234`). Binding a card to an EXISTING account stays with realm administrators (cac-identity-guard).
+
+### A password and a card on one account (`"signIn": ["cac", "password"]`)
+
+`stig-accounts` `POST /users` with `"signIn": ["cac", "password"]` (either order), `"edipi": "<10 digits>"` and an optional
+`lifespan` creates a password account (the set-up mail, OTP enrolment and the terms, as for `"password"`) and records the
+card as a **named link request**, the same state `link-cac` with an EDIPI leaves. The card is NOT bound at creation. It is
+bound only when the holder, signed in with their own password and OTP, presents that very card at the present-card step
+(within the request's days). Binding it at creation would let a delegate who named their OWN card hold a hidden second
+way into a real person's working account. Refused (403) when the realm does not take card link requests. The answer
+carries `"cardBinds"`. Either method then signs in (the browser flow offers the card and password + OTP as alternatives).
 
 ### Both on one account (`"signIn": ["entra", "cac"]`)
 
