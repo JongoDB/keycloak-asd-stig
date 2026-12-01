@@ -48,7 +48,7 @@ final class AdminApiStepUp {
     static final java.util.Set<String> LEGACY_OPERATIONS = java.util.Set.of("create", "setup-email", "disable", "membership");
     /** The account operations an application's admin page may offer (stig-accounts): never allowed unless listed. */
     static final java.util.Set<String> PORTAL_OPERATIONS = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout",
-            "link-cac", "unlink-cac", "replace-cac", "status");
+            "link-cac", "unlink-cac", "replace-cac", "status", "classroom");
     /** The portal operations that write (a POST on stig-accounts/users/{id}/{op}, or PUT/DELETE on users/{id}/cac for
      *  replace-cac/unlink-cac); `status` is the one read. */
     static final java.util.Set<String> PORTAL_WRITES = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout", "link-cac",
@@ -116,6 +116,8 @@ final class AdminApiStepUp {
         String m = method.toUpperCase(java.util.Locale.ROOT);
         if (m.equals("GET") || m.equals("HEAD")) {
             if (statusRead(segs)) return ops.contains("status") ? Verdict.ALLOW : Verdict.REFUSE;
+            if (segs.size() == 2 && segs.get(0).equals("stig-accounts") && segs.get(1).equals("classroom"))
+                return ops.contains("classroom") ? Verdict.ALLOW : Verdict.REFUSE;   // the state read: listed like the switch
             return readAllowed(segs) ? Verdict.ALLOW : Verdict.REFUSE;
         }
         String op = writeOperation(m, segs);
@@ -159,6 +161,7 @@ final class AdminApiStepUp {
     /** The write operation a request is, or null when it is none the profile knows. */
     static String writeOperation(String m, List<String> s) {
         int n = s.size();
+        if (m.equals("POST") && n == 2 && s.get(0).equals("stig-accounts") && s.get(1).equals("classroom")) return "classroom";
         if (m.equals("POST") && n >= 2 && s.get(0).equals("stig-accounts") && s.get(1).equals("users")) {
             if (n == 2) return "create";
             if (n == 4 && id(s.get(2)) && s.get(3).equals("setup-email")) return "setup-email";
