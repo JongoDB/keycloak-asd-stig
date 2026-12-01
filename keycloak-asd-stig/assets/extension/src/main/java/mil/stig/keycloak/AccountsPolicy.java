@@ -84,9 +84,9 @@ final class AccountsPolicy {
      *  from the request - not from the account's creation, as an invite's pending card is. */
     static final String LINK_ATTRIBUTE = "stig_card_link";
     static final int LINK_DAYS = 7;
-    /** The time a link request records, or null (absent, or not "<epoch-ms>" / "<epoch-ms> admin"). */
+    /** The time a link request records, or null (absent, or not "<epoch-ms>", "<epoch-ms> admin" or "<epoch-ms> replace"). */
     static Long linkTime(String v) {
-        if (v == null || !v.trim().matches("[0-9]{1,15}( admin)?")) return null;
+        if (v == null || !v.trim().matches("[0-9]{1,15}( admin| replace)?")) return null;
         return Long.parseLong(v.trim().split(" ")[0]);
     }
     /** The request was made while the account was an IdP administrator ("<epoch-ms> admin"). */
@@ -108,6 +108,72 @@ final class AccountsPolicy {
             @Override protected void commitImpl() { session.singleUseObjects().remove(key); }
             @Override protected void rollbackImpl() { session.singleUseObjects().remove(key); }
         });
+    }
+    /** A REPLACE request ("<epoch-ms> replace", stig-accounts' replace-cac): the card the holder presents may bind over
+     *  the card the account holds now. Never an administrator's ("<ms> admin replace" is not a marker at all). */
+    static boolean linkReplace(String v) {
+        return v != null && v.trim().matches("[0-9]{1,15} replace");
+    }
+    /** presentRefusal for a request that may REPLACE the account's card: the current card no longer refuses the bind,
+     *  but presenting that same card again does (nothing would change, and the request would be spent). */
+    static String presentRefusal(String expected, String identity, String current, boolean boundElsewhere,
+                                 boolean reservedElsewhere, boolean link, boolean replace) {
+        if (!replace) return presentRefusal(expected, identity, current, boundElsewhere, reservedElsewhere, link);
+        if (identity != null && !identity.isBlank() && current != null && identity.trim().equals(current.trim()))
+            return "the card presented is the one the account already holds";
+        return presentRefusal(expected, identity, null, boundElsewhere, reservedElsewhere, link);
+    }
+    /** The account can sign in without a card: a password, an Entra binding (a non-blank object id), or an identity
+     *  provider link. A blank attribute is no binding. */
+    static boolean canSignInOtherwise(boolean hasPassword, String entraOid, boolean idpLink) {
+        return hasPassword || (entraOid != null && !entraOid.isBlank()) || idpLink;
+    }
+    /** Why a REPLACE request must not bind now (null: the other rules decide): an account that has become an IdP
+     *  administrator since the request was made is refused, whichever card was named - an administrator's card is
+     *  changed by the IdP's operators only. */
+    static String replaceBindRefusal(boolean replace, boolean idpAdministratorNow) {
+        return replace && idpAdministratorNow ? "the account is now an IdP administrator: its card is changed by the IdP's operators only" : null;
+    }
+    /** Why an application page must not unlink this account's card (null: it may): as the three-argument rule, and
+     *  removing the card of an account that has no other way to sign in (canSignInOtherwise) would leave it unable to
+     *  sign in at all - refused; replace the card, or disable the account. */
+    static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator, boolean canSignInOtherwise) {
+        String why = portalUnlinkRefusal(hasCard, liveRequest, idpAdministrator);
+        if (why != null) return why;
+        if (hasCard && !canSignInOtherwise)
+            return "the account signs in only with this card: removing it would leave no way to sign in (replace the card, or disable the account)";
+        return null;
+    }
+    static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator) {
+        if (idpAdministrator) return "an IdP administrator's card is changed by the IdP's operators only";
+        if (!hasCard && !liveRequest) return "the account has no card and no card link request";
+        return null;
+    }
+    /** Why an application page must not ask this account's holder to REPLACE their card (null: it may). As
+     *  portalLinkRefusal, except that the account must already hold a card - one without is link-cac's. */
+    static String portalReplaceRefusal(boolean enabled, String currentCard, boolean liveLinkRequest, boolean liveInviteCard,
+                                       boolean canSignIn, boolean idpAdministrator) {
+        if (idpAdministrator) return "an IdP administrator's card is changed by the IdP's operators only";
+        if (!enabled) return "the account is disabled";
+        if (currentCard == null || currentCard.isBlank()) return "the account has no card to replace: request a link instead";
+        if (liveLinkRequest) return "a card link request is already pending for the account";
+        if (liveInviteCard) return "the account's invitation names a card not presented yet";
+        if (!canSignIn) return "the account has no password and no identity-provider link, so it cannot sign in to present a card";
+        return null;
+    }
+    /** The realm attribute that lets a signed-in person link their OWN card (kc_action=stig-present-card): exactly
+     *  "true" switches it on; anything else, or unset, leaves it off. */
+    static final String SELF_SERVICE_ATTRIBUTE = "stig.accounts.card-self-service";
+    /** Why a person must not link a card to their own account themselves (null: they may). */
+    static String selfLinkRefusal(String realmSwitch, String currentCard, boolean idpAdministrator) {
+        if (!"true".equals(realmSwitch)) return "linking your own card is not switched on in this realm";
+        if (idpAdministrator) return "an IdP administrator's card is bound by the IdP's operators only";
+        if (currentCard != null && !currentCard.isBlank()) return "the account already has a card: ask an administrator to replace it";
+        return null;
+    }
+    /** This sign-in was started by an application asking for the present-card step (kc_action). */
+    static boolean selfInitiated(String kcAction) {
+        return PresentCardRequiredAction.ID.equals(kcAction);
     }
     /** A link request is live for 7 days from its time; one dated more than five minutes in the future is not. */
     static boolean linkLive(Long requestMs, long nowMs) {
@@ -163,6 +229,42 @@ final class AccountsPolicy {
     static boolean inRolesTree(java.util.List<String> pathFromTop) {
         return pathFromTop != null && !pathFromTop.isEmpty() && ROLES_TREE.equals(pathFromTop.get(0));
     }
+    /** The top-level tree of the IdP's operator-granted, application-scoped capabilities: outside /roles (a member
+     *  is NOT an IdP administrator) and outside every application's tree (an application's delegate, which can write
+     *  /<app>/..., can never grant it). */
+    static final String OPERATORS_TREE = "operators";
+    static final String ACCOUNT_OPS_SUFFIX = "-account-ops";
+    private static final Pattern APP_ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,62}$");
+    /** The operations an account operator may use: help an existing account sign in, never create, move or disable
+     *  one (those stay with the user managers). */
+    static final java.util.Set<String> ACCOUNT_OPS_OPERATIONS = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout",
+            "link-cac", "unlink-cac", "replace-cac", "status");
+    /** The application a group grants account operations for: exactly /operators/<app>-account-ops; null otherwise. */
+    static String accountOpsApp(java.util.List<String> pathFromTop) {
+        if (pathFromTop == null || pathFromTop.size() != 2 || !OPERATORS_TREE.equals(pathFromTop.get(0))) return null;
+        String n = pathFromTop.get(1);
+        if (n == null || !n.endsWith(ACCOUNT_OPS_SUFFIX)) return null;
+        String app = n.substring(0, n.length() - ACCOUNT_OPS_SUFFIX.length());
+        return APP_ID.matcher(app).matches() ? app : null;
+    }
+    /** Why an account operator (holding account-ops for `callerApps`) must not run `op` on an account in
+     *  `targetGroups` (each a path from the top); null: they may. The account must sit only in those applications'
+     *  trees - no other application's, not /roles, not /operators (no operator acts on another) - and not be an IdP
+     *  administrator. */
+    static String accountOpsRefusal(String op, java.util.Set<String> callerApps, java.util.List<java.util.List<String>> targetGroups,
+                                    boolean targetAdministrator) {
+        if (!ACCOUNT_OPS_OPERATIONS.contains(op)) return "an account operator may not " + op + ": that is for the IdP's user managers";
+        if (callerApps == null || callerApps.isEmpty()) return "the caller is not an account operator";
+        if (targetAdministrator) return "the account is an IdP administrator";
+        if (targetGroups == null || targetGroups.isEmpty()) return "the account is in no application's groups";
+        for (java.util.List<String> g : targetGroups) {
+            String top = g == null || g.isEmpty() ? null : g.get(0);
+            if (ROLES_TREE.equals(top)) return "the account holds an IdP role";
+            if (OPERATORS_TREE.equals(top)) return "the account is itself an account operator";
+            if (top == null || !callerApps.contains(top)) return "the account is also in a group outside the caller's application";
+        }
+        return null;
+    }
     /** The ids of a status request: 1..STATUS_MAX ids, each an id segment, duplicates dropped (order kept); null when
      *  there are none, too many, or any is malformed. */
     static java.util.List<String> statusIds(java.util.List<String> ids) {
@@ -198,8 +300,9 @@ final class AccountsPolicy {
         if (!ops.contains(op)) return "the client's " + AdminApiStepUp.OPS_ATTR + " does not list " + op;
         return null;
     }
-    /** Why a link request from the portal must not be written (null: it may). The portal never binds a card directly
-     *  and never replaces one: those stay with the IdP's operators (idp-admin.py link-cac --replace / --bind-edipi). */
+    /** Why a link request from the portal must not be written (null: it may). A link request never binds a card
+     *  directly and never over the account's card: replacing one is replace-cac (portalReplaceRefusal), and a direct
+     *  bind stays with the IdP's operators (idp-admin.py link-cac --bind-edipi). */
     static String portalLinkRefusal(boolean enabled, String currentCard, boolean liveLinkRequest, boolean liveInviteCard,
                                     boolean canSignIn) {
         if (!enabled) return "the account is disabled";

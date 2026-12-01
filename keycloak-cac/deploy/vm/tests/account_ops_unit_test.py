@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Offline checks of idp-admin.py's account-operator rules: which members the guard removes.
+Run: IDP_ADMIN_CONFIG=tests/fixtures/idp-admin.test.json python3 tests/account_ops_unit_test.py"""
+import importlib.machinery, importlib.util, os, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+os.environ.setdefault("IDP_ADMIN_CONFIG", os.path.join(HERE, "fixtures", "idp-admin.test.json"))
+ld = importlib.machinery.SourceFileLoader("idp_admin", os.path.join(HERE, "..", "host", "idp-admin.py"))
+spec = importlib.util.spec_from_loader("idp_admin", ld); m = importlib.util.module_from_spec(spec); sys.argv = ["idp-admin.py"]; ld.exec_module(m)
+res = []
+def t(name, got, want):
+    res.append(got == want); print("%s  %-70s got %r" % ("PASS" if got == want else "FAIL", name, got))
+U = lambda i, en=True: {"id": i, "username": "u." + i, "enabled": en}
+admins, holders = {"adm"}, {"ok", "adm"}
+f = lambda ms: sorted(x["id"] for x, _ in m.account_ops_findings(None, "app-b", "MANAGER", ms, lambda u: u in admins, lambda u: u in holders))
+t("a holder of the role who is not an administrator stays", f([U("ok")]), [])
+t("an administrator is removed", f([U("adm")]), ["adm"])
+t("a member without the role is removed", f([U("norole")]), ["norole"])
+t("a disabled member is removed", f([U("ok", False)]), ["ok"])
+t("the group's path", m.account_ops_path("app-a"), "/operators/app-a-account-ops")
+t("account-ops operations are offered to onboarding clients", {"unlink-cac", "replace-cac"} <= set(m.ONBOARDING_PORTAL_OPS), True)
+# a pending REPLACE request ("<ms> replace") is a live link request, not an expired one
+now_ = 1_800_000_000_000
+def links(v):
+    real = m.paged
+    m.paged = lambda kc, path, page=100: [{"username": "u.x", "attributes": {m.CARD_LINK: [v]}}]
+    try:
+        return m.card_links(None, now_)
+    finally:
+        m.paged = real
+ex, pe = links("%d replace" % (now_ - 86_400_000))
+t("a day-old '<ms> replace' request is PENDING, not expired", (len(ex), len(pe)), (0, 1))
+ex, pe = links("%d admin" % (now_ - 86_400_000))
+t("a day-old '<ms> admin' request is still pending", (len(ex), len(pe)), (0, 1))
+ex, pe = links("%d replace" % (now_ - 8 * 86_400_000))
+t("an eight-day-old replace request is expired", (len(ex), len(pe)), (1, 0))
+ex, pe = links("%d bogus" % (now_ - 86_400_000))
+t("an unknown suffix is unreadable (expired)", (len(ex), len(pe)), (1, 0))
+import json, subprocess, tempfile
+base = json.load(open(os.environ["IDP_ADMIN_CONFIG"]))
+def loads_with(app_id):
+    c = json.loads(json.dumps(base)); apps = c.setdefault("applications", {})
+    apps[app_id] = {}
+    f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False); json.dump(c, f); f.close()
+    r = subprocess.run([sys.executable, os.path.join(HERE, "..", "host", "idp-admin.py"), "--help"], env=dict(os.environ, IDP_ADMIN_CONFIG=f.name),
+                       capture_output=True, text=True)
+    return r.returncode == 0, (r.stdout + r.stderr)[-160:]
+for bad in ("operators", "roles", "x-account-ops"):
+    ok_, out = loads_with(bad)
+    t("an application named %r is refused at load (reserved)" % bad, (ok_, "reserved" in out), (False, True))
+ok_, out = loads_with("app-z")
+t("an ordinary application name still loads", ok_, True)
+print("%d/%d passed" % (sum(res), len(res))); sys.exit(0 if all(res) else 1)

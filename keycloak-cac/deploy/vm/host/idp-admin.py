@@ -81,6 +81,10 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
         delegates the config does not list as preSplitDelegates out of it and disabled; REFUSED while a tree holds a group
         its pre-split delegate must not write
   idp-admin.py grant <username> <role>...       idp-admin | idp-user-manager | idp-auditor | <app>-user-manager | <client>:<ROLE>
+  idp-admin.py account-ops-grant <username> <app>   an ACCOUNT OPERATOR of <app> (/operators/<app>-account-ops): reset
+        factors, send reset links, unlock, end sessions, link/unlink/replace a card and read status for <app>'s accounts
+        only - never create, move or disable, never an IdP administrator, no credential reset. Needs <app>:<userManagerRole>.
+  idp-admin.py account-ops-revoke <username> <app>
         (<app>-user-manager: that app's tree only; needs the app role the config's userManagerRole names)
   idp-admin.py invite first.last --email E [--groups ...] [--edipi N] [--lifespan S]   e-mail a set-up link
   idp-admin.py rename <old> <new> [--email --first --last]    same user id (sub)
@@ -128,7 +132,7 @@ DEFAULT_ONBOARDING_CLIENT = "idp-onboarding"
 # What an onboarding client may do (stig-extensions' admin-API profile, stig.admin-api.operations): the four the profile
 # always knew, and the portal operations (stig-extensions capability admin-api-profile=3), each off unless listed.
 ONBOARDING_LEGACY_OPS = ("create", "setup-email", "disable", "membership")
-ONBOARDING_PORTAL_OPS = ("reset-otp", "reset-password", "unlock", "logout", "link-cac", "status")
+ONBOARDING_PORTAL_OPS = ("reset-otp", "reset-password", "unlock", "logout", "link-cac", "unlink-cac", "replace-cac", "status")
 ONBOARDING_OPERATIONS = ONBOARDING_LEGACY_OPS + ONBOARDING_PORTAL_OPS
 # by default the portal never disables (offboarding = removing the app's roles); a whole-account disable is a hand-off
 ONBOARDING_DEFAULT_OPS = ("create", "setup-email", "membership")
@@ -140,7 +144,10 @@ BUILTIN_SCOPES = {"openid", "profile", "email", "address", "phone", "offline_acc
 # checked again against RESERVED_CLIENTS / UNMANAGED_CLIENTS once those are built (below)
 CONFIG_RESERVED_IDS = {"realm-management", "account", "account-console", "security-admin-console", "admin-cli", "broker",
                        "admin-permissions", "stig-automation", "break-glass-recovery", "idp-onboarding", "idp-admin",
-                       "idp-user-manager", "idp-auditor", "idp"}
+                       "idp-user-manager", "idp-auditor", "idp",
+                       # the top-level group roots: an application of that name would own /operators (or /roles) as its
+                       # delegate-writable tree, and could grant account-ops (or IdP roles) itself
+                       "operators", "roles"}
 
 GUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
@@ -191,8 +198,8 @@ def load_admin_config(path):
     # never an application or delegate: Keycloak's built-ins, this tooling's own clients and role groups, any *-realm
     delegates = [d for ac in apps.values() for d in (ac.get("delegations") or {})]
     for cid in list(apps) + delegates:
-        if cid in CONFIG_RESERVED_IDS or cid.endswith("-realm"):
-            no("%r is a reserved client id (Keycloak built-in, this tooling's own, or *-realm)" % cid)
+        if cid in CONFIG_RESERVED_IDS or cid.endswith("-realm") or cid.endswith("-account-ops"):
+            no("%r is a reserved client id (Keycloak built-in, this tooling's own, a group root, *-account-ops or *-realm)" % cid)
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", cid):
             no("%r is not a client id" % cid)
     if set(apps) & set(delegates):
@@ -1001,6 +1008,116 @@ def retire_apps(kc, retire):
     if any(still.values()) or g_left:
         raise RuntimeError("retire: delegation still present after the tear-down: %s %s" % (still, [x["path"] for x in g_left]))
 
+# ------------------------------------------------------------------------------- account operators
+# /operators/<app>-account-ops: an application's account OPERATOR may use stig-accounts' account-help operations
+# (reset-otp, reset-password, unlock, logout, link/unlink/replace-cac, status) on that application's accounts, WITHOUT
+# being an IdP administrator. It sits outside /roles (no realm-management role, no promotion) and outside /<app>/...
+# (the application's delegate can write that tree, so membership there must never grant anything). Only an operator
+# grants it (account-ops-grant), only to a holder of the application's userManagerRole, never to an administrator; the
+# guard checks every member each run.
+OPERATORS_ROOT = "/operators"
+ACCOUNT_OPS_SUFFIX = "-account-ops"
+
+def account_ops_path(app):
+    return "%s/%s%s" % (OPERATORS_ROOT, app, ACCOUNT_OPS_SUFFIX)
+
+def account_ops_members(kc, app):
+    g = group_by_path(kc, account_ops_path(app))
+    return (g, list(paged(kc, "/groups/%s/members" % g["id"]))) if g else (None, [])
+
+def account_ops_findings(kc, app, need, members, admin_of, holds_need):
+    """The members that must not hold the application's account-ops: (user, why) pairs. Pure over its arguments."""
+    out = []
+    for m_ in members:
+        if admin_of(m_["id"]):
+            out.append((m_, "is an IdP administrator (administrators manage accounts as user managers, not as operators)"))
+        elif not m_.get("enabled", True):
+            out.append((m_, "is disabled"))
+        elif not holds_need(m_["id"]):
+            out.append((m_, "no longer holds %s:%s" % (app, need)))
+    return out
+
+def fgap_operators_writers(kc):
+    """Fine-grained permissions that name a group under /operators (none may: only administrators manage it)."""
+    ap = kc.api("GET", "/clients?clientId=admin-permissions")
+    if not ap:
+        return []
+    base = "/clients/%s/authz/resource-server" % ap[0]["id"]
+    root = group_by_path(kc, OPERATORS_ROOT)
+    ids = set()
+    if root:
+        ids.add(root["id"])
+        ids.update(c["id"] for c in paged(kc, "/groups/%s/children" % root["id"]))
+    bad = []
+    for perm in kc.api("GET", base + "/permission?max=1000") or []:
+        res = kc.api("GET", base + "/policy/%s/resources" % perm["id"], ok404=True) or []
+        if any(r.get("name") in ids or any(i in (r.get("name") or "") for i in ids) for r in res):
+            bad.append(perm["name"])
+    return bad
+
+def account_ops_guard(kc, fix):
+    """(violations, fixed): account-ops members that must not hold it, and any fine-grained permission over /operators."""
+    violations, fixed = [], []
+    root = group_by_path(kc, OPERATORS_ROOT)
+    for child in (paged(kc, "/groups/%s/children" % root["id"]) if root else []):
+        app = child["name"][:-len(ACCOUNT_OPS_SUFFIX)] if child["name"].endswith(ACCOUNT_OPS_SUFFIX) else None
+        if app in APP_USER_MANAGERS:
+            continue                                     # checked member by member below
+        for m_ in paged(kc, "/groups/%s/members" % child["id"]):
+            print("STIG-ACCOUNT-OPS-VIOLATION user=%s group=%s: not an account-ops group of a configured application "
+                  "(retired, or never configured)%s" % (m_["username"], child["path"] if "path" in child else child["name"],
+                                                         " - removed" if fix else ""), file=sys.stderr)
+            violations.append(m_["username"])
+            if fix:
+                kc.api("DELETE", "/users/%s/groups/%s" % (m_["id"], child["id"])); fixed.append(m_["username"])
+    for app, need in sorted(APP_USER_MANAGERS.items()):
+        g, members = account_ops_members(kc, app)
+        if not g:
+            continue
+        for m_, why in account_ops_findings(kc, app, need, members, lambda uid: is_admin(kc, uid),
+                                            lambda uid: need in effective_client_roles(kc, uid, app)):
+            print("STIG-ACCOUNT-OPS-VIOLATION user=%s app=%s: %s%s" % (m_["username"], app, why, " - removed" if fix else ""),
+                  file=sys.stderr)
+            violations.append(m_["username"])
+            if fix:
+                kc.api("DELETE", "/users/%s/groups/%s" % (m_["id"], g["id"])); fixed.append(m_["username"])
+    for name in fgap_operators_writers(kc):
+        print("STIG-ACCOUNT-OPS-VIOLATION permission=%r names a group under %s: only administrators may manage it; remove the "
+              "permission (not fixed automatically)" % (name, OPERATORS_ROOT), file=sys.stderr)
+        violations.append("permission " + name)
+    return violations, fixed
+
+def cmd_account_ops_grant(a):
+    """Make an account an application's account operator (no promotion, no credential reset)."""
+    kc = KC(); u = user(kc, a.username)
+    app = a.app
+    if app not in APP_USER_MANAGERS:
+        sys.exit("REFUSED: %s has no userManagerRole in the config (APP_USER_MANAGERS)" % app)
+    need = APP_USER_MANAGERS[app]
+    if not u.get("enabled", True):
+        sys.exit("REFUSED: %s is disabled" % a.username)
+    if is_admin(kc, u["id"]):
+        sys.exit("REFUSED: %s is an IdP administrator: administrators manage accounts as user managers (grant %s %s), not as "
+                 "account operators" % (a.username, a.username, app_manager_role(app)))
+    if need not in effective_client_roles(kc, u["id"], app):
+        sys.exit("REFUSED: %s does not hold %s:%s; an account operator of %s must" % (a.username, app, need, app))
+    g = group_by_path(kc, account_ops_path(app)) or sys.exit("REFUSED: %s does not exist; run roles-setup" % account_ops_path(app))
+    kc.api("PUT", "/users/%s/groups/%s" % (u["id"], g["id"]))
+    syslog_line = "STIG-ACCOUNT-OPS granted user=%s app=%s by=%s" % (a.username, app, os.environ.get("SUDO_USER") or "root")
+    print(syslog_line, file=sys.stderr)
+    print("%s: account operator of %s (%s); not an IdP administrator" % (a.username, app, account_ops_path(app)))
+    v, _ = account_ops_guard(kc, False)
+    if a.username in v:
+        raise RuntimeError("the guard flags %s right after the grant" % a.username)
+
+def cmd_account_ops_revoke(a):
+    """Take an application's account-ops away."""
+    kc = KC(); u = user(kc, a.username)
+    g = group_by_path(kc, account_ops_path(a.app)) or sys.exit("REFUSED: %s does not exist" % account_ops_path(a.app))
+    kc.api("DELETE", "/users/%s/groups/%s" % (u["id"], g["id"]))
+    print("STIG-ACCOUNT-OPS revoked user=%s app=%s by=%s" % (a.username, a.app, os.environ.get("SUDO_USER") or "root"), file=sys.stderr)
+    print("%s: no longer an account operator of %s" % (a.username, a.app))
+
 def cmd_roles_setup(a):
     """The role catalogue: /roles/idp-admin|idp-user-manager|idp-auditor and /<app client>/<ROLE> groups, plus the
     user manager's fine-grained permission over the application groups. Idempotent."""
@@ -1010,6 +1127,8 @@ def cmd_roles_setup(a):
     retire_apps(kc, getattr(a, "retire_app", None) or [])
     for name, roles in ROLE_GROUPS.items():
         set_group_client_roles(kc, ensure_group(kc, "/roles/" + name), "realm-management", roles)
+    for app in sorted(APP_USER_MANAGERS):                     # account operators: no role of any kind on the group itself
+        ensure_group(kc, account_ops_path(app))
     up = kc.api("GET", "/users/profile")
     want = {"name": CREATED_BY, "displayName": "Created by a delegate (stig-accounts)", "permissions": {"view": ["admin"], "edit": ["admin"]},
             "multivalued": False, "validations": {"length": {"max": "255"}, "cac-identity-guard": {"unique": "false"}}, "annotations": {}}
@@ -3128,13 +3247,18 @@ def guard(kc, fix):
               len(admins), len(bad), len(untrusted), len(onboarding), len(handoff),
               " - fixed" if (bad or untrusted or onboarding or handoff) and fix else ""))
     onboarding = onboarding + handoff
+    ops_bad, ops_fixed = account_ops_guard(kc, fix)
+    if ops_bad:
+        print("guard: %d account-ops violation(s)%s" % (len(ops_bad), " - fixed where possible" if fix else ""))
     if failures:
         raise RuntimeError("remediation steps failed: %s" % failures)
+    if [x for x in ops_bad if x.startswith("permission ")] or (ops_bad and not fix):
+        return GUARD_VIOLATION
     if (bad or untrusted or mapped) and not fix:
         return GUARD_VIOLATION
     if onboarding and not fix_requested:
         return GUARD_VIOLATION
-    return GUARD_FIXED if (bad or untrusted or mapped or onboarding) else GUARD_OK
+    return GUARD_FIXED if (bad or untrusted or mapped or onboarding or ops_fixed) else GUARD_OK
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -4175,7 +4299,7 @@ def card_links(kc, now_ms_=None):
         if not v:
             continue
         named = "a named card" if (at.get(CARD_PENDING) or [""])[0] else "any card"
-        t_ = v.split()[0] if re.fullmatch(r"[0-9]{1,15}( admin)?", v) else ""
+        t_ = v.split()[0] if re.fullmatch(r"[0-9]{1,15}( admin| replace)?", v) else ""   # the markers AccountsPolicy.linkTime reads
         age = (now_ - int(t_)) / 86_400_000 if t_ else None
         if age is None or age > CARD_LINK_DAYS or age < -1 / 288:
             expired.append("STIG-CARD-LINK-EXPIRED user=%s: its link request (link-cac, %s) was not completed in %d days (%s); "
@@ -5776,6 +5900,10 @@ def build_parser():
     pr.add_argument("--clear-bindings", action="store_true", help="also clear identity bindings not proven to be set by the operator's tooling (else refused)")
     pr.set_defaults(fn=cmd_promote)
     rv = sp.add_parser("revoke"); rv.add_argument("username"); rv.set_defaults(fn=cmd_revoke)
+    ao = sp.add_parser("account-ops-grant"); ao.add_argument("username"); ao.add_argument("app", choices=sorted(APP_USER_MANAGERS))
+    ao.set_defaults(fn=cmd_account_ops_grant)
+    ar = sp.add_parser("account-ops-revoke"); ar.add_argument("username"); ar.add_argument("app", choices=sorted(APP_USER_MANAGERS))
+    ar.set_defaults(fn=cmd_account_ops_revoke)
     ru = sp.add_parser("reset-user"); ru.add_argument("user", help="username or user id")
     ru.add_argument("--clear-bindings", action="store_true", help="also remove the identity bindings entra_oid and cac_edipi")
     ru.set_defaults(fn=cmd_reset_user)

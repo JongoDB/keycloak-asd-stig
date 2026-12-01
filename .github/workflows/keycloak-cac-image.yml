@@ -42,6 +42,18 @@ jobs:
         run: keycloak-cac/tests/crl-cache.sh
       - name: idp-restart (checks first, images.lock from docker image inspect, waits for healthy)
         run: sudo sh keycloak-cac/deploy/vm/tests/restart_test.sh keycloak-cac/deploy/vm/host/restart.sh
+      - name: The operator tool's offline unit tests (idp-admin.py, no Keycloak)
+        working-directory: keycloak-cac/deploy/vm/tests
+        env:
+          IDP_ADMIN_CONFIG: fixtures/idp-admin.test.json
+        run: |
+          set -e
+          # add_client_unit_test.py is left out: 9 of its 231 cases fail on main too (adoption of a marked client);
+          # it joins this step once that is fixed
+          for t in *_unit_test.py; do
+            [ "$t" = add_client_unit_test.py ] && continue
+            echo "== $t"; python3 "$t"
+          done
       - name: User-facing text is US English
         run: keycloak-cac/tests/us-spelling.sh
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4.9.1

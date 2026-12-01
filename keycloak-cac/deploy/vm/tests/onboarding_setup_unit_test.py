@@ -71,8 +71,8 @@ for name, clients, files in (("add-client's client", [rm, managed], {}),
           isinstance(r, SystemExit) and "REFUSED" in str(r) and not os.path.exists(M.ONBOARDING_STATE) and not kc.writes,
           (str(r)[:110], kc.writes))
 
-# ---- the portal operations (reset-otp, reset-password, unlock, logout, link-cac, status): off unless listed
-check("the portal operations are six, the operations ten", len(M.ONBOARDING_PORTAL_OPS) == 6 and len(M.ONBOARDING_OPERATIONS) == 10)
+# ---- the portal operations (reset-otp, reset-password, unlock, logout, link-cac, unlink-cac, replace-cac, status): off unless listed
+check("the portal operations are eight, the operations twelve", len(M.ONBOARDING_PORTAL_OPS) == 8 and len(M.ONBOARDING_OPERATIONS) == 12)
 check("the default list names no portal operation", not set(M.ONBOARDING_DEFAULT_OPS) & set(M.ONBOARDING_PORTAL_OPS))
 check("capability: no list 1, a list of legacy operations 2, any portal operation 3",
       [M.onboarding_needed_cap(None), M.onboarding_needed_cap({"operations": ["create"]}),
