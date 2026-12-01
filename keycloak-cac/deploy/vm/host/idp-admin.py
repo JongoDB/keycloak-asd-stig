@@ -4299,7 +4299,7 @@ def card_links(kc, now_ms_=None):
         if not v:
             continue
         named = "a named card" if (at.get(CARD_PENDING) or [""])[0] else "any card"
-        t_ = v.split()[0] if re.fullmatch(r"[0-9]{1,15}( admin)?", v) else ""
+        t_ = v.split()[0] if re.fullmatch(r"[0-9]{1,15}( admin| replace)?", v) else ""   # the markers AccountsPolicy.linkTime reads
         age = (now_ - int(t_)) / 86_400_000 if t_ else None
         if age is None or age > CARD_LINK_DAYS or age < -1 / 288:
             expired.append("STIG-CARD-LINK-EXPIRED user=%s: its link request (link-cac, %s) was not completed in %d days (%s); "
