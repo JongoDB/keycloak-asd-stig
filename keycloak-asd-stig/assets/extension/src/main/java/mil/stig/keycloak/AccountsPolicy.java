@@ -239,7 +239,11 @@ final class AccountsPolicy {
         if (!hasPassword) return "the account has no password (still being set up: setup-email; card or provider only: not a password account)";
         return null;
     }
-    static boolean providerTied(boolean binding, boolean federated, boolean pendingInvite, boolean pendingCard) { return false; }   // stub (red)
+    /** Whether an account is tied to an identity provider for the e-mail rule: a binding, a federated link, a pending
+     *  provider invite (bound BY E-MAIL at the first provider sign-in) or a pending card. Any one is enough. */
+    static boolean providerTied(boolean binding, boolean federated, boolean pendingInvite, boolean pendingCard) {
+        return binding || federated || pendingInvite || pendingCard;
+    }
     /** The fields update-profile may change. The username is immutable (it is the account's identity everywhere). */
     static final java.util.Set<String> PROFILE_FIELDS = java.util.Set.of("firstName", "lastName", "email");
     /** Why a profile update is refused, or null: only PROFILE_FIELDS, at least one, each a string that passes create's own

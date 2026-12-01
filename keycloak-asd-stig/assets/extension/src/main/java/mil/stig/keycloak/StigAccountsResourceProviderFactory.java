@@ -745,19 +745,24 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             Pre p = pre("update-profile", id, refQ, true);
             if (p.refused() != null) return p.refused();
             UserModel u = p.user();
-            boolean providerLinked = u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null
-                    || session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent();
-            String why = AccountsPolicy.profileUpdateRefusal(body, providerLinked, false);
+            String ca = AccountsPolicy.cardAttribute(realm.getAttribute(AccountsPolicy.CARD_ATTRIBUTE));
+            boolean providerTied = AccountsPolicy.providerTied(u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null,
+                    session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
+                    u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null,
+                    ca != null && u.getFirstAttribute(ca + AccountsPolicy.PENDING_SUFFIX) != null);
+            boolean inUse = hasCredential(u, PasswordCredentialModel.TYPE) || hasCredential(u, OTPCredentialModel.TYPE);
+            String why = AccountsPolicy.profileUpdateRefusal(body, providerTied, inUse);
             if (why != null) return err(Response.Status.BAD_REQUEST, why);
             String first = body.containsKey("firstName") ? ((String) body.get("firstName")).trim() : null;
             String last = body.containsKey("lastName") ? ((String) body.get("lastName")).trim() : null;
             String email = body.containsKey("email") ? ((String) body.get("email")).trim().toLowerCase(java.util.Locale.ROOT) : null;
             if ((first != null && !profileNameValid(first, "firstName")) || (last != null && !profileNameValid(last, "lastName")))
                 return err(Response.Status.BAD_REQUEST, "firstName and lastName: a person's name, no links or markup");
+            if (!portalRate("update-profile")) return err(Response.Status.TOO_MANY_REQUESTS, "too many profile updates this hour");
             if (email != null && !email.equalsIgnoreCase(String.valueOf(u.getEmail()))) {
                 String domains = emailDomains();
                 if (!AccountsPolicy.emailDomainAllowed(email, domains)) {
-                    refused("update-profile", "e-mail domain not in " + domains);
+                    refused("update-profile", "the new e-mail's domain is not in " + domains);
                     return err(Response.Status.FORBIDDEN, "e-mail domain not allowed for this caller");
                 }
                 UserModel other = session.users().getUserByEmail(realm, email);
@@ -765,7 +770,6 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             } else {
                 email = null;                                    // unchanged: nothing to write
             }
-            if (!portalRate("update-profile")) return err(Response.Status.TOO_MANY_REQUESTS, "too many profile updates this hour");
             Map<String, Object> changed = new LinkedHashMap<>();
             if (first != null && !first.equals(u.getFirstName())) { u.setFirstName(first); changed.put("firstName", "changed"); }
             if (last != null && !last.equals(u.getLastName())) { u.setLastName(last); changed.put("lastName", "changed"); }
