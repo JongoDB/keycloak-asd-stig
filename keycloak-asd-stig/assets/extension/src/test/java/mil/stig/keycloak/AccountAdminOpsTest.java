@@ -73,7 +73,7 @@ public final class AccountAdminOpsTest {
                 AdminApiStepUp.decide(P, null, "enable", "POST", up, NOW - 10, NOW) == AdminApiStepUp.Verdict.REFUSE, true);
         t("guard: update-profile needs a fresh sign-in",
                 AdminApiStepUp.decide(P, null, "update-profile", "POST", up, NOW - 3600, NOW) == AdminApiStepUp.Verdict.STEP_UP, true);
-        java.util.function.Function<java.util.Map<String, Object>, String> why = b -> AccountsPolicy.profileUpdateRefusal(b, false, false);
+        java.util.function.Function<java.util.Map<String, Object>, String> why = b -> AccountsPolicy.profileUpdateRefusal(b, "old.address@example.org", false, false);
         t("update: a new first and last name", why.apply(java.util.Map.of("firstName", "Ann", "lastName", "Lee")) == null, true);
         t("update: a new e-mail", why.apply(java.util.Map.of("email", "ann.lee@example.org")) == null, true);
         t("update: username is immutable", why.apply(java.util.Map.of("username", "x.y")) != null, true);
@@ -82,23 +82,35 @@ public final class AccountAdminOpsTest {
         t("update: a username change says the username cannot change",
                 String.valueOf(why.apply(java.util.Map.of("username", "x.y"))).contains("username cannot be changed"), true);
         t("update: an empty body refused", why.apply(java.util.Map.of()) != null, true);
-        t("update: a null body refused", AccountsPolicy.profileUpdateRefusal(null, false, false) != null, true);
+        t("update: a null body refused", AccountsPolicy.profileUpdateRefusal(null, "old.address@example.org", false, false) != null, true);
         t("update: a name with markup refused", why.apply(java.util.Map.of("firstName", "<b>Ann</b>")) != null, true);
         t("update: a blank last name refused", why.apply(java.util.Map.of("lastName", " ")) != null, true);
         t("update: a bad e-mail refused", why.apply(java.util.Map.of("email", "not-an-address")) != null, true);
         t("update: a non-string value refused", why.apply(java.util.Map.of("firstName", 7)) != null, true);
         t("update: e-mail on a provider-linked account refused (the provider owns it)",
-                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), true, false) != null, true);
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), "old.address@example.org", true, false) != null, true);
         // the e-mail is the account's recovery channel: once the account is in use (a password or an OTP), it changes only
         // through the IdP team - a delegate must not redirect a working account's resets to an address they hold
         t("update: e-mail on an account in use refused",
-                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), false, true) != null, true);
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), "old.address@example.org", false, true) != null, true);
         t("update: e-mail on an account still being set up (no credentials) is allowed",
-                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), false, false) == null, true);
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), "old.address@example.org", false, false) == null, true);
         t("update: names on an account in use are fine",
-                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("firstName", "Ann", "lastName", "Lee"), false, true) == null, true);
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("firstName", "Ann", "lastName", "Lee"), "old.address@example.org", false, true) == null, true);
         t("update: a name on a provider-linked account is fine",
-                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("firstName", "Ann"), true, false) == null, true);
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("firstName", "Ann"), "old.address@example.org", true, false) == null, true);
+        // only a CHANGE of address is refused: a form posting every field with the address as it is goes through
+        java.util.Map<String, Object> same = java.util.Map.of("firstName", "Ann", "lastName", "Lee", "email", "ann.lee@example.org");
+        t("update: the unchanged address on an account in use is allowed",
+                AccountsPolicy.profileUpdateRefusal(same, "ann.lee@example.org", false, true) == null, true);
+        t("update: the unchanged address on a provider-tied account is allowed",
+                AccountsPolicy.profileUpdateRefusal(same, "ann.lee@example.org", true, false) == null, true);
+        t("update: the same address in other case and spacing counts as unchanged",
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "  Ann.Lee@Example.ORG "), "ann.lee@example.org", true, true) == null, true);
+        t("update: a different address on an account in use is still refused",
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.l@example.org"), "ann.lee@example.org", false, true) != null, true);
+        t("update: an address added where there was none, on an account in use, is a change (refused)",
+                AccountsPolicy.profileUpdateRefusal(java.util.Map.of("email", "ann.lee@example.org"), null, false, true) != null, true);
 
         // what ties an account to a provider for the e-mail rule: any one of a binding, a federated link, a pending provider
         // invite (bound by e-mail at the first provider sign-in) or a pending card

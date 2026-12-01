@@ -255,7 +255,7 @@ final class AccountsPolicy {
      *  identity provider (`providerTied`: a binding, a federated link, a pending provider invite or a pending card).
      *  Otherwise the address changes through the IdP team - a delegate must not redirect resets or an invite to an
      *  address they hold. */
-    static String profileUpdateRefusal(java.util.Map<String, Object> body, boolean providerLinked, boolean inUse) {
+    static String profileUpdateRefusal(java.util.Map<String, Object> body, String currentEmail, boolean providerLinked, boolean inUse) {   // currentEmail unused (red)
         if (body == null || body.isEmpty()) return "the body names at least one of firstName, lastName, email";
         if (body.containsKey("username")) return "the username cannot be changed";
         if (!PROFILE_FIELDS.containsAll(body.keySet())) return "the only fields are firstName, lastName and email";

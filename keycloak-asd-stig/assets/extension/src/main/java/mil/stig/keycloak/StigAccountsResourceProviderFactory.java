@@ -752,7 +752,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     ca != null && u.getFirstAttribute(ca + AccountsPolicy.PENDING_SUFFIX) != null);
             boolean inUse = AccountsPolicy.accountInUse(u.credentialManager().getStoredCredentialsStream().findAny().isPresent(),
                     ca != null && u.getFirstAttribute(ca) != null && !u.getFirstAttribute(ca).isBlank());
-            String why = AccountsPolicy.profileUpdateRefusal(body, providerTied, inUse);
+            String why = AccountsPolicy.profileUpdateRefusal(body, u.getEmail(), providerTied, inUse);
             if (why != null) return err(Response.Status.BAD_REQUEST, why);
             String first = body.containsKey("firstName") ? ((String) body.get("firstName")).trim() : null;
             String last = body.containsKey("lastName") ? ((String) body.get("lastName")).trim() : null;
