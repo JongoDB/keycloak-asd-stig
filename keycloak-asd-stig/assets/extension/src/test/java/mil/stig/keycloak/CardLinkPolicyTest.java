@@ -46,6 +46,10 @@ public final class CardLinkPolicyTest {
         t("unlink: nothing to unlink is refused", none(AccountsPolicy.portalUnlinkRefusal(false, false, false, true)), false);
         t("unlink: an IdP administrator is refused (operators only)", none(AccountsPolicy.portalUnlinkRefusal(true, false, true, true)), false);
         t("unlink: a CAC-only account (no other way to sign in) is refused", none(AccountsPolicy.portalUnlinkRefusal(true, false, false, false)), false);
+        String cardOnly = AccountsPolicy.portalUnlinkRefusal(true, false, false, false);
+        t("unlink: the card-only refusal points to the IdP's operators, not to replace-cac (which cannot work there)",
+                cardOnly != null && cardOnly.contains("ask the IdP's operators to replace the card") && !cardOnly.contains("(replace the card,"), true);
+        t("unlink: the card-only refusal keeps the words a portal matches on", cardOnly != null && cardOnly.contains("signs in only with this card"), true);
 
         // ---- another way to sign in: a password, an Entra binding (a NON-BLANK object id), or an identity-provider link
         t("sign-in otherwise: a password", AccountsPolicy.canSignInOtherwise(true, null, false), true);

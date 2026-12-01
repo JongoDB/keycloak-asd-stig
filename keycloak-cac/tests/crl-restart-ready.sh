@@ -16,6 +16,21 @@
 #      is still refused (fail closed). The missing DoD CRL has no lab card, so the card half uses the lab CA's CRL.
 #   keycloak-cac/tests/crl-restart-ready.sh <image> [dir with the DoD CRLs]   (default: download them from crl.disa.mil)
 set -euo pipefail
+# Readiness came before the first refresh completed, judged by the ORDER of the two log lines (stdin: the
+# container's log since the restart) -- not by counting refreshes after the readiness poll returns, which a
+# slow FIPS start on a loaded runner can outlast: "ready without waiting for the first refresh"
+# must appear, and before the first "CRLs refreshed:" line if there is one.
+ready_before_refresh() {
+  awk '/ready without waiting for the first refresh/ && !r { r = NR } /CRLs refreshed:/ && !c { c = NR }
+       END { exit (r && (!c || r < c)) ? 0 : 1 }'
+}
+if [ "${1:-}" = "--self-test" ]; then   # the order rule on its own, no Docker
+  printf 'start\nready without waiting for the first refresh\nCRLs refreshed: 19 ok, 0 failed\n' | ready_before_refresh || { echo "FAIL self-test: ready then refresh"; exit 1; }
+  printf 'start\nready without waiting for the first refresh\n' | ready_before_refresh || { echo "FAIL self-test: ready, no refresh yet"; exit 1; }
+  ! printf 'start\nCRLs refreshed: 19 ok, 0 failed\nready without waiting for the first refresh\n' | ready_before_refresh || { echo "FAIL self-test: refresh then ready"; exit 1; }
+  ! printf 'start\nCRLs refreshed: 19 ok, 0 failed\n' | ready_before_refresh || { echo "FAIL self-test: no shortcut line"; exit 1; }
+  echo "PASS self-test: 4/4"; exit 0
+fi
 IMG="${1:?image}"; SRC="${2:-}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${CRL_RESTART_PORT:-18474}"
 GRACE=180; T="$(mktemp -d)"; N="kcc-crlrst-$$"; NET="$N-net"; VOL="$N-cache"
 cleanup() { docker rm -f "$N" "$N-db" "$N-mirror" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true
@@ -122,7 +137,7 @@ R0=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); docker restart 
 watch 300; S1=$(date +%s); R1=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true)
 check "slow source: healthy, every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "after $((S1 - S0))s: ${LAST:0:100}"
 check "slow source: ready BEFORE the first refresh completed (it does not gate readiness)" \
-  "$([ -n "$READY_AT" ] && [ "$R1" -eq "$R0" ] && grep -qF "ready without waiting for the first refresh" <<<"$(docker logs "$N" 2>&1)" && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
+  "$([ -n "$READY_AT" ] && docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
 for i in $(seq 1 150); do R2=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); [ "$R2" -gt "$R1" ] && break; sleep 2; done
 check "slow source: ... and that refresh still completes after ready (0 failed)" \
   "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | cut -c1-90)"
