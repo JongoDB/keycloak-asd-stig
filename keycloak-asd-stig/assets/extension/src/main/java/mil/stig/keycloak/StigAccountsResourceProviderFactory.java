@@ -89,7 +89,9 @@ import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
  *                                    Never a direct bind, never over a card the account holds nor over a live request
  *                                    (409; replacing or cancelling stays with the IdP's operators); an expired one is replaced. 200 {"requested": true, "card": "any" | "named", "days": 7}
  *   GET  /users/{id}/status          {id, username, enabled, locked, passwordSet, otpEnrolled, cardBound, cardPending,
- *                                     entraLinked, activeSessions}: booleans and a count only (no step-up: a read)
+ *                                     entraLinked, canSignInWithoutCard, activeSessions}: booleans and a count only
+ *                                    (no step-up: a read). canSignInWithoutCard is the unlink-cac/replace-cac rule's own
+ *                                    "another way to sign in"; entraLinked is a federated link only
  *   GET  /users/status?id=..&id=..   up to 50 at once: {"accounts": [status...], "refused": [ids not in scope]}
  *                                    Status: at most 60 calls per caller in any minute (a page counts once): 429.
  *   Every portal write records one admin event (ACTION users/{id}/<op>, {"stig": "portal <op>", ...}; a card masked to
@@ -148,6 +150,17 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
     }
 
     /** The applications whose account operator the user is (direct membership of /operators/<app>-account-ops). */
+    /** Whether the account can sign in without its card, by the card rules' own definition
+     *  ({@link AccountsPolicy#canSignInOtherwise(boolean, String, boolean)}): the ONE place that reads its inputs from
+     *  Keycloak - a stored password credential, the Entra binding attribute, any federated identity link - so unlink-cac,
+     *  replace-cac and status can never disagree about them. */
+    static boolean canSignInOtherwise(KeycloakSession session, RealmModel realm, UserModel u) {
+        return AccountsPolicy.canSignInOtherwise(
+                u.credentialManager().getStoredCredentialsByTypeStream(PasswordCredentialModel.TYPE).findAny().isPresent(),
+                u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA),
+                session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent());
+    }
+
     static java.util.Set<String> accountOpsApps(RealmModel realm, UserModel u) {
         java.util.Set<String> out = new java.util.HashSet<>();
         u.getGroupsStream().forEach(g -> {
@@ -730,8 +743,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     link = u.getFirstAttribute(AccountsPolicy.LINK_ATTRIBUTE);
             boolean hasCard = card != null && !card.isBlank();
             boolean request = (pending != null && !pending.isBlank()) || (link != null && !link.isBlank());
-            boolean otherwise = AccountsPolicy.canSignInOtherwise(hasCredential(u, PasswordCredentialModel.TYPE),
-                    u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA), session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent());
+            boolean otherwise = canSignInOtherwise(session, realm, u);
             String why = AccountsPolicy.portalUnlinkRefusal(hasCard, request, PresentCardRequiredAction.idpAdministrator(realm, u), otherwise);
             if (why != null) {
                 refused("unlink-cac", "account " + u.getUsername() + ": " + why);
@@ -776,8 +788,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             String pendingAttr = ca + AccountsPolicy.PENDING_SUFFIX;
             String link = u.getFirstAttribute(AccountsPolicy.LINK_ATTRIBUTE);
-            boolean canSignIn = AccountsPolicy.canSignInOtherwise(hasCredential(u, PasswordCredentialModel.TYPE),
-                    u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA), session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent());
+            boolean canSignIn = canSignInOtherwise(session, realm, u);
             long nowMs = Time.currentTimeMillis();
             boolean hasLink = link != null && !link.isBlank();
             boolean liveLink = hasLink && AccountsPolicy.linkLive(AccountsPolicy.linkTime(link), nowMs);
@@ -833,9 +844,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     hasCredential(u, PasswordCredentialModel.TYPE), hasCredential(u, OTPCredentialModel.TYPE),
                     card != null && !card.isBlank(), PresentCardRequiredAction.request(session, realm, u, Time.currentTimeMillis()) != null,
                     session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
-                    AccountsPolicy.canSignInOtherwise(hasCredential(u, PasswordCredentialModel.TYPE),
-                            u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA),
-                            session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent()),
+                    canSignInOtherwise(session, realm, u),
                     session.sessions().getUserSessionsStream(realm, u).count());
         }
 
