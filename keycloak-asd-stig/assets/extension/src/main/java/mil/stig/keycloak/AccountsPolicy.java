@@ -210,6 +210,9 @@ final class AccountsPolicy {
                 || out.equals(java.util.List.of(SIGN_IN_PROVIDER)) || out.equals(java.util.List.of(SIGN_IN_CARD, SIGN_IN_PROVIDER))) return out;
         return null;
     }
+    static int rateLimit(int base, Long classroomUntilMs, long nowMs) { return base; }   // stub (red)
+    static Long classroomUntil(int minutes, long nowMs) { return null; }   // stub (red)
+    static Long classroomActiveUntil(String stored, long nowMs) { return null; }   // stub (red)
     /** The 409 of a card create: one message whichever of username, e-mail address or card is taken. */
     static final String CARD_CONFLICT = "username, e-mail address or card already in use";
     /** The rate window in seconds: a sliding hour (a slot frees itself this long after it was claimed). */

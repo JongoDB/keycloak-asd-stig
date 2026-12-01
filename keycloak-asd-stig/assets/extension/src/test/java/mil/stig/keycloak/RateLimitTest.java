@@ -1,0 +1,33 @@
+package mil.stig.keycloak;
+
+/** Account-admin rate limits: sized for a class (100 an hour per caller), and a time-boxed classroom mode an app's
+ *  administrator can switch on for that app. Run by build.sh. */
+public final class RateLimitTest {
+    static int run = 0, failed = 0;
+    static void t(String n, Object got, Object want) { run++; boolean ok = java.util.Objects.equals(got, want); if (!ok) failed++; System.out.printf("%s  %-74s%s%n", ok ? "PASS" : "FAIL", n, ok ? "" : " got " + got); }
+
+    public static void main(String[] a) {
+        long NOW = 1_800_000_000_000L, MIN = 60_000L;
+        // sized for a class: 100 creates and 100 of each portal operation per caller per sliding hour
+        t("create: 100 an hour per caller", AccountsPolicy.CREATE_PER_HOUR >= 100, true);
+        t("portal operations: 100 an hour per caller", AccountsPolicy.PORTAL_OPS_PER_HOUR >= 100, true);
+        t("disable stays tighter than create (the destructive one)", AccountsPolicy.DISABLE_PER_HOUR < AccountsPolicy.CREATE_PER_HOUR, true);
+        // classroom mode: ×4 while active, the base otherwise
+        t("no classroom mode: the base", AccountsPolicy.rateLimit(100, null, NOW), 100);
+        t("classroom mode active: four times", AccountsPolicy.rateLimit(100, NOW + 30 * MIN, NOW), 400);
+        t("classroom mode ended: the base again", AccountsPolicy.rateLimit(100, NOW - 1, NOW), 100);
+        t("classroom mode ends exactly at its time", AccountsPolicy.rateLimit(100, NOW, NOW), 100);
+        // switching it on: 1..240 minutes, never longer
+        t("on for 90 minutes", AccountsPolicy.classroomUntil(90, NOW), NOW + 90 * MIN);
+        t("on for 240 minutes (the most)", AccountsPolicy.classroomUntil(240, NOW), NOW + 240 * MIN);
+        t("241 minutes refused", AccountsPolicy.classroomUntil(241, NOW), null);
+        t("0 minutes refused", AccountsPolicy.classroomUntil(0, NOW), null);
+        t("negative refused", AccountsPolicy.classroomUntil(-5, NOW), null);
+        // a stored value that would run past 4 hours from now is read as capped (a hand-edited group attribute)
+        t("a stored time beyond 4 h is capped", AccountsPolicy.rateLimit(100, NOW + 10 * 60 * MIN, NOW), 100);
+        t("a stored value that is not a number: the base", AccountsPolicy.classroomActiveUntil("soon", NOW), null);
+        t("a stored number: read", AccountsPolicy.classroomActiveUntil(String.valueOf(NOW + MIN), NOW), NOW + MIN);
+        System.out.printf("%n%d/%d passed%n", run - failed, run);
+        System.exit(failed == 0 ? 0 : 1);
+    }
+}
