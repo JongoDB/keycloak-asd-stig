@@ -47,7 +47,10 @@ import org.keycloak.services.x509.X509ClientCertificateLookup;
  * a card at their next sign-in: live for 7 days from the request. The card attribute is the one the browser flow's X.509
  * step maps cards by. With `<card attribute>_pending` also set, only that card binds (as an invite's); without, the card
  * the holder presents - never one bound to, or reserved for, another account, and never over a card the account already
- * holds. Either way the request is settled (cleared) by a bind or a refusal, and audited.
+ * holds, unless the request is a REPLACE ("<epoch-ms> replace", stig-accounts' replace-cac): that one binds over it (never
+ * for an account that is an IdP administrator at bind time) and ends the account's other sessions. Either way the
+ * request is settled (cleared) by a bind or a refusal, and audited. A person may also start this step themselves
+ * (kc_action=stig-present-card) to link their OWN card, when the realm switches that on: see selfRequest.
  */
 public class PresentCardRequiredAction implements RequiredActionProvider, RequiredActionFactory {
 
@@ -361,7 +364,8 @@ public class PresentCardRequiredAction implements RequiredActionProvider, Requir
                 && session.users().searchForUserByUserAttributeStream(realm, ca, id).anyMatch(x -> !x.getId().equals(u.getId()));
         boolean reserved = id != null && !id.isEmpty()
                 && session.users().searchForUserByUserAttributeStream(realm, ca + AccountsPolicy.PENDING_SUFFIX, id).anyMatch(x -> !x.getId().equals(u.getId()));
-        String why = AccountsPolicy.presentRefusal(pending, id, u.getFirstAttribute(ca), elsewhere, reserved, req.link(), req.replace());
+        String why = AccountsPolicy.replaceBindRefusal(req.replace(), idpAdministrator(realm, u));
+        if (why == null) why = AccountsPolicy.presentRefusal(pending, id, u.getFirstAttribute(ca), elsewhere, reserved, req.link(), req.replace());
         if (!req.self()) {
             u.removeAttribute(ca + AccountsPolicy.PENDING_SUFFIX);   // either way the request is settled now
             u.removeAttribute(AccountsPolicy.LINK_ATTRIBUTE);

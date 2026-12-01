@@ -41,10 +41,11 @@ public final class CardLinkPolicyTest {
         t("a plain link (not replace) is judged by the existing rules", none(AccountsPolicy.replaceBindRefusal(false, true)), true);
 
         // ---- unlink (portal): (hasCard, liveRequest, idpAdministrator)
-        t("unlink: an account with a card may be unlinked", none(AccountsPolicy.portalUnlinkRefusal(true, false, false)), true);
-        t("unlink: an account with only a pending request may be cleared", none(AccountsPolicy.portalUnlinkRefusal(false, true, false)), true);
-        t("unlink: nothing to unlink is refused", none(AccountsPolicy.portalUnlinkRefusal(false, false, false)), false);
-        t("unlink: an IdP administrator is refused (operators only)", none(AccountsPolicy.portalUnlinkRefusal(true, false, true)), false);
+        t("unlink: an account with a card (and another way to sign in) may be unlinked", none(AccountsPolicy.portalUnlinkRefusal(true, false, false, true)), true);
+        t("unlink: an account with only a pending request may be cleared", none(AccountsPolicy.portalUnlinkRefusal(false, true, false, false)), true);
+        t("unlink: nothing to unlink is refused", none(AccountsPolicy.portalUnlinkRefusal(false, false, false, true)), false);
+        t("unlink: an IdP administrator is refused (operators only)", none(AccountsPolicy.portalUnlinkRefusal(true, false, true, true)), false);
+        t("unlink: a CAC-only account (no other way to sign in) is refused", none(AccountsPolicy.portalUnlinkRefusal(true, false, false, false)), false);
 
         // ---- replace (portal): (enabled, currentCard, liveLink, liveInvite, canSignIn, idpAdministrator)
         t("replace: an enabled account with a card that can sign in", none(AccountsPolicy.portalReplaceRefusal(true, "2222222222", false, false, true, false)), true);

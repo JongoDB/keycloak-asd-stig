@@ -123,9 +123,17 @@ final class AccountsPolicy {
             return "the card presented is the one the account already holds";
         return presentRefusal(expected, identity, null, boundElsewhere, reservedElsewhere, link);
     }
-    static String replaceBindRefusal(boolean replace, boolean idpAdministratorNow) { return null; }   // stub (red)
+    /** Why a REPLACE request must not bind now (null: the other rules decide): an account that has become an IdP
+     *  administrator since the request was made is refused, whichever card was named - an administrator's card is
+     *  changed by the IdP's operators only. */
+    static String replaceBindRefusal(boolean replace, boolean idpAdministratorNow) {
+        return replace && idpAdministratorNow ? "the account is now an IdP administrator: its card is changed by the IdP's operators only" : null;
+    }
     /** Why an application page must not unlink this account's card (null: it may): it holds a card or a pending
      *  request to clear, and it is not an IdP administrator (whose card is for the IdP's operators alone). */
+    static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator, boolean canSignInOtherwise) {   // canSignInOtherwise: not yet used (red)
+        return portalUnlinkRefusal(hasCard, liveRequest, idpAdministrator);
+    }
     static String portalUnlinkRefusal(boolean hasCard, boolean liveRequest, boolean idpAdministrator) {
         if (idpAdministrator) return "an IdP administrator's card is changed by the IdP's operators only";
         if (!hasCard && !liveRequest) return "the account has no card and no card link request";
