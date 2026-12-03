@@ -794,7 +794,18 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             Pre p = pre("temp-password", id, refQ, true);
             if (p.refused() != null) return p.refused();
             UserModel u = p.user();
-            String tpWhy = AccountsPolicy.tempPasswordRefusal(u.isEnabled(), hasCredential(u, PasswordCredentialModel.TYPE));
+            // still being set up: read from the same sources as update-profile (both card attributes, the provider ties)
+            java.util.List<String> tcas = new java.util.ArrayList<>();
+            for (String c : new String[] {AccountsPolicy.cardAttribute(realm.getAttribute(AccountsPolicy.CARD_ATTRIBUTE)), x509CardAttribute()})
+                if (c != null && !tcas.contains(c)) tcas.add(c);
+            boolean tSettingUp = AccountsPolicy.stillSettingUp(
+                    u.credentialManager().getStoredCredentialsStream().findAny().isPresent(),
+                    tcas.stream().anyMatch(c -> u.getFirstAttribute(c) != null && !u.getFirstAttribute(c).isBlank()),
+                    u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null,
+                    session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
+                    u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null,
+                    tcas.stream().anyMatch(c -> u.getFirstAttribute(c + AccountsPolicy.PENDING_SUFFIX) != null));
+            String tpWhy = AccountsPolicy.tempPasswordRefusal(u.isEnabled(), hasCredential(u, PasswordCredentialModel.TYPE), tSettingUp);
             if (tpWhy != null) {
                 refused("temp-password", "account " + u.getUsername() + ": " + tpWhy);
                 return err(Response.Status.CONFLICT, tpWhy);

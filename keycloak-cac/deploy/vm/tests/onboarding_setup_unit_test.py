@@ -72,7 +72,10 @@ for name, clients, files in (("add-client's client", [rm, managed], {}),
           (str(r)[:110], kc.writes))
 
 # ---- the portal operations (reset-otp, reset-password, unlock, logout, link-cac, unlink-cac, replace-cac, status): off unless listed
-check("the portal operations are eight, the operations twelve", len(M.ONBOARDING_PORTAL_OPS) == 8 and len(M.ONBOARDING_OPERATIONS) == 12)
+check("the portal operations are thirteen, the operations seventeen", len(M.ONBOARDING_PORTAL_OPS) == 13 and len(M.ONBOARDING_OPERATIONS) == 17)
+check("temp-password, enable, require-otp, update-profile and classroom are offered as portal operations",
+      {"temp-password", "enable", "require-otp", "update-profile", "classroom"} <= set(M.ONBOARDING_PORTAL_OPS))
+check("listing temp-password needs the portal-operations capability (3)", M.onboarding_needed_cap({"operations": ["create", "temp-password"]}) == 3)
 check("the default list names no portal operation", not set(M.ONBOARDING_DEFAULT_OPS) & set(M.ONBOARDING_PORTAL_OPS))
 check("capability: no list 1, a list of legacy operations 2, any portal operation 3",
       [M.onboarding_needed_cap(None), M.onboarding_needed_cap({"operations": ["create"]}),
