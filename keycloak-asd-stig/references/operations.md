@@ -101,7 +101,7 @@ who reach the IdP without an account. It is off until the realm names the addres
 
 | Realm attribute | Meaning |
 |---|---|
-| `stig.login.request-access-url` | the link's address: a plain absolute `https://` URL with a host (no user-info, quotes, angle brackets, whitespace or non-ASCII; at most 2048 characters). Anything else: no link. |
+| `stig.login.request-access-url` | the link's address: a plain absolute `https://` URL with a host (no user-info, quotes, angle brackets, whitespace or non-ASCII; at most 2048 characters). The scheme must be written in lowercase, `https://`: `HTTPS://` is refused like anything else. Anything else: no link. |
 | `stig.login.request-access-note` | optional, the sentence under the link (plain text, at most 300 characters, no markup); unset: the theme's default |
 
 Set them read-modify-write: GET the realm's attributes, add the key, PUT the whole map back. A realm update REPLACES the attributes map, so a PUT carrying one key deletes every other realm attribute. The link sits
@@ -110,6 +110,23 @@ page (OTP, required actions). The password page's link comes from a `dod-stig` o
 (two marked changes): **re-check it against keycloak.v2's `login.ftl` at every Keycloak upgrade (§7).**
 
 ## 8. Delegated account creation: allowed e-mail domains (stig-accounts)
+
+### Rate limits, and classroom mode
+
+Per caller, per sliding hour: **100 creates**, **100 of each portal operation** (reset-otp, reset-password, unlock,
+logout, the card operations, enable, ...), **20 disables**; status 60 calls a minute. Sized for a class of 100 an hour.
+The create limit also bounds how fast a caller can learn whether a username or address exists.
+
+**Classroom mode** raises one application's create and portal-operation limits **x4** for 1-240 minutes, then they fall
+back by themselves:
+- `POST stig-accounts/classroom?app=<app>` with `{"minutes": 1..240}` switches it on; `{"off": true}` switches it off.
+  `GET stig-accounts/classroom?app=<app>` answers `{"active": true|false, "until": <epoch ms>}`.
+- Only the application's administrators: its account operator (role re-checked per call) or an IdP user manager whose
+  delegation covers the application's root group. A listed operation (`classroom`); the switch is a write (step-up).
+- **Renewing:** posting `{"minutes": n}` again while it runs replaces the end time with now + n minutes, still at most
+  240 minutes from now. It never adds to the time left.
+- Stored as `stig.accounts.classroom-until` on `/operators/<app>-account-ops` (never on the realm). A value more than
+  4 hours ahead (a hand edit) is ignored. Each change is an admin event and a `STIG-ACCOUNTS classroom` line.
 
 > **Upgrade note.** The built-in default no longer includes any domain other than `.mil`, and a configured value
 > is now authoritative and fails closed. **Before upgrading**, set `stig.accounts.email-domains` (on the realm, or

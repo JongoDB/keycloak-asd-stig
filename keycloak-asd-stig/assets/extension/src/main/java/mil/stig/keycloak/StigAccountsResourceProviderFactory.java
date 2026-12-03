@@ -423,10 +423,11 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             // The rate slot is claimed HERE: after the caller's own mistakes (malformed input, domain, lifespan, a group it
             // cannot manage), which spend none, and BEFORE the existence check, so every 409 costs a slot and probing
-            // whether a username or e-mail exists anywhere in the realm stays limited to 20 an hour. The 409 never says
+            // whether a username or e-mail exists anywhere in the realm stays limited to CREATE_PER_HOUR (100) an hour, or
+            // x4 while the app's classroom mode runs (at most 4 h) - the accepted cost of sizing creation for a class. The 409 never says
             // which of the two is taken, nor echoes either. The claim is atomic, so concurrency cannot exceed the limit.
-            if (!underRate("create", AccountsPolicy.CREATE_PER_HOUR)) {
-                refused("create", "more than " + AccountsPolicy.CREATE_PER_HOUR + " accounts in an hour");
+            if (!underRate("create", AccountsPolicy.rateLimit(AccountsPolicy.CREATE_PER_HOUR, classroomUntil(topOf(groupPath)), Time.currentTimeMillis()))) {
+                refused("create", "over the hourly create limit for " + topOf(groupPath));
                 return err(Response.Status.TOO_MANY_REQUESTS, "too many accounts created this hour");
             }
             String conflict = viaCard ? AccountsPolicy.CARD_CONFLICT : "username or e-mail address already in use";
@@ -576,30 +577,61 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
          *  write's authentication is recent enough (else 401 - checked here as well as in AdminApiGuardFilter, so a path
          *  the filter classified differently still cannot skip it), the reference is valid (else 400), and the target is
          *  an account the caller manages that is no administrator (else 403, the same answer as for no such account). */
-        private Pre pre(String op, String id, String refQ, boolean write) {
+        /** The checks every portal operation makes before anything else, with or without a target account: the client lists
+         *  the operation (its onboarding profile), and a write rests on an authentication within the client's max-auth-age.
+         *  The refusal to answer with, or null. */
+        private Response gate(String op, boolean write) {
             ClientModel c = client();
             String why = AccountsPolicy.portalRefusal(c == null ? null : c.getAttribute(AdminApiStepUp.PROFILE_ATTR),
                     c == null ? null : c.getAttribute(AdminApiStepUp.OPS_ATTR), op);
-            if (why != null) { refused(op, why); return new Pre(err(Response.Status.FORBIDDEN, "not allowed"), null, null); }
+            if (why != null) { refused(op, why); return err(Response.Status.FORBIDDEN, "not allowed"); }
             if (write) {
                 Long at = auth.adminAuth().getToken() == null ? null : auth.adminAuth().getToken().getAuth_time();
                 if (!AdminApiStepUp.fresh(at, AdminApiStepUp.maxAge(c.getAttribute(AdminApiStepUp.MAX_AGE_ATTR)), Time.currentTime())) {
                     refused(op, "the authentication behind the token is older than the client's max-auth-age");
-                    return new Pre(stepUp(), null, null);
+                    return stepUp();
                 }
             }
+            return null;
+        }
+
+        private Pre pre(String op, String id, String refQ, boolean write) {
+            Response g = gate(op, write);
+            if (g != null) return new Pre(g, null, null);
             String ref = AccountsPolicy.reference(refQ);
             if ("".equals(ref)) return new Pre(err(Response.Status.BAD_REQUEST, "reference must be 1-64 of A-Z a-z 0-9 . _ : -"), null, null);
             UserModel u = target(id, op);
+            if (u != null) currentApp = u.getGroupsStream().map(StigAccountsResourceProviderFactory::pathOf)
+                    .filter(pth -> pth != null && !pth.isEmpty()).map(pth -> pth.get(0)).findFirst().orElse(null);
             if (u == null) return new Pre(err(Response.Status.FORBIDDEN, "not allowed"), null, null);
             return new Pre(null, u, ref);
         }
 
         /** One portal write's rate slot (20 per caller and operation in any 60 minutes); false: refused (logged). */
         private boolean portalRate(String op) {
-            if (underRate("portal-" + op, AccountsPolicy.PORTAL_OPS_PER_HOUR)) return true;
-            refused(op, "more than " + AccountsPolicy.PORTAL_OPS_PER_HOUR + " in an hour");
+            int limit = AccountsPolicy.rateLimit(AccountsPolicy.PORTAL_OPS_PER_HOUR, classroomUntil(currentApp), Time.currentTimeMillis());
+            if (underRate("portal-" + op, limit)) return true;
+            refused(op, "more than " + limit + " in an hour");
             return false;
+        }
+
+        /** The application of the account the current portal operation acts on (its top-level group), set by pre(). */
+        private String currentApp;
+
+        /** The top-level group name of a group path ("/<app>/..."), or null. */
+        static String topOf(String groupPath) {
+            if (groupPath == null) return null;
+            String p = groupPath.startsWith("/") ? groupPath.substring(1) : groupPath;
+            int i = p.indexOf('/');
+            String top = i < 0 ? p : p.substring(0, i);
+            return top.isEmpty() ? null : top;
+        }
+
+        /** Classroom mode's end for an application while it runs, else null (read per call, so it ends by itself). */
+        private Long classroomUntil(String app) {
+            if (app == null) return null;
+            GroupModel g = KeycloakModelUtils.findGroupByPath(session, realm, "/" + AccountsPolicy.OPERATORS_TREE + "/" + app + AccountsPolicy.ACCOUNT_OPS_SUFFIX);
+            return g == null ? null : AccountsPolicy.classroomActiveUntil(g.getFirstAttribute(AccountsPolicy.CLASSROOM_UNTIL), Time.currentTimeMillis());
         }
 
         /** The admin event (ACTION users/{id}/<op>) and the audit line of a portal write; `details` never holds an
@@ -672,6 +704,56 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             audited("reset-password", u, new LinkedHashMap<>(Map.of("actions", List.of("UPDATE_PASSWORD"), "email", "sent")), p.ref());
             return ok(Map.of("email", "sent"));
+        }
+
+        /** classroom mode for one application: its per-caller create and portal-operation limits x4 for 1..240 minutes, then
+         *  back by itself. ADMIN-only: the app's account operator (role re-checked per call) or an IdP user manager whose
+         *  delegation covers the app's tree. Stored on /operators/<app>-account-ops (never the realm), audited. */
+        @POST @Path("classroom") @Consumes(MediaType.APPLICATION_JSON)
+        public Response classroom(@QueryParam("app") String app, Map<String, Object> body) {
+            Response g = gate("classroom", true);                // listed by the client, and a fresh sign-in (a write)
+            if (g != null) return g;
+            GroupModel og = classroomGroup(app);
+            if (og == null) return err(Response.Status.FORBIDDEN, "not allowed");
+            if (!classroomAllowed(app)) { refused("classroom", "not an administrator of " + app); return err(Response.Status.FORBIDDEN, "not allowed"); }
+            boolean off = body != null && Boolean.TRUE.equals(body.get("off"));
+            Long until = null;
+            if (!off) {
+                Object m = body == null ? null : body.get("minutes");
+                until = m instanceof Number n && n.doubleValue() == n.intValue() ? AccountsPolicy.classroomUntil(n.intValue(), Time.currentTimeMillis()) : null;
+                if (until == null) return err(Response.Status.BAD_REQUEST, "the body is {\"minutes\": 1..240} or {\"off\": true}");
+            }
+            if (!underRate("classroom", 20)) return err(Response.Status.TOO_MANY_REQUESTS, "too many classroom changes this hour");
+            if (off) og.removeAttribute(AccountsPolicy.CLASSROOM_UNTIL); else og.setSingleAttribute(AccountsPolicy.CLASSROOM_UNTIL, String.valueOf(until));
+            Map<String, Object> rep = new LinkedHashMap<>();
+            rep.put("app", app); rep.put("classroom", off ? "off" : "on"); if (!off) rep.put("until", until);
+            adminEvent.operation(OperationType.UPDATE).resource(ResourceType.GROUP).resourcePath("groups", og.getId()).representation(rep).success();
+            LOG.infof("STIG-ACCOUNTS classroom realm=%s caller=%s app=%s %s", realm.getName(), caller(), app, off ? "off" : "on until " + until);
+            return ok(off ? Map.of("active", false) : Map.of("active", true, "until", until));
+        }
+
+        @GET @Path("classroom")
+        public Response classroomState(@QueryParam("app") String app) {
+            Response g = gate("classroom", false);               // listed by the client (a read: no step-up)
+            if (g != null) return g;
+            GroupModel og = classroomGroup(app);
+            if (og == null || !classroomAllowed(app)) return err(Response.Status.FORBIDDEN, "not allowed");
+            Long until = AccountsPolicy.classroomActiveUntil(og.getFirstAttribute(AccountsPolicy.CLASSROOM_UNTIL), Time.currentTimeMillis());
+            return ok(until == null ? Map.of("active", false) : Map.of("active", true, "until", until));
+        }
+
+        /** The app's account-ops group (where classroom mode lives), or null for an unknown or malformed app. */
+        private GroupModel classroomGroup(String app) {
+            if (app == null || !app.matches("[a-z0-9][a-z0-9-]{0,62}")) return null;
+            return KeycloakModelUtils.findGroupByPath(session, realm, "/" + AccountsPolicy.OPERATORS_TREE + "/" + app + AccountsPolicy.ACCOUNT_OPS_SUFFIX);
+        }
+
+        /** An administrator of the app: its account operator (the set already re-checks the role per call), or an IdP user
+         *  manager whose delegation lets them manage membership of the app's root group. */
+        private boolean classroomAllowed(String app) {
+            if (opsApps != null) return opsApps.contains(app);
+            GroupModel root = KeycloakModelUtils.findGroupByPath(session, realm, "/" + app);
+            return root != null && auth.groups().canManageMembership(root);
         }
 
         /** enable: the mirror of disable, for an account an administrator disabled (or the STIG inactivity rule did). Brute-force

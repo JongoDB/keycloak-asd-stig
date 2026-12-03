@@ -37,8 +37,6 @@ public class StigUsernamePasswordFormFactory extends UsernamePasswordFormFactory
         private final KeycloakSession kc;
         Form(KeycloakSession session) { super(session); this.kc = session; }
 
-        /** The password page carries the realm's "Request access" address and note (shown by dod-stig's login.ftl only when
-         *  valid; AccountsPolicy.requestAccessUrl / requestAccessNote). */
         /** The password page's FIRST view. Keycloak renders it here with createLoginUsernamePassword(), never through
          *  createLoginForm, so the Request access address and note are set here too (the same body as Keycloak 26.8.2's,
          *  plus the two attributes). Re-check this override when Keycloak is upgraded. */
@@ -57,6 +55,8 @@ public class StigUsernamePasswordFormFactory extends UsernamePasswordFormFactory
                 .setAttribute("requestAccessNote", AccountsPolicy.requestAccessNote(realm.getAttribute(AccountsPolicy.REQUEST_ACCESS_NOTE)));
         }
 
+        /** The password page after an error carries the realm's "Request access" address and note (shown by dod-stig's login.ftl only when
+         *  valid; AccountsPolicy.requestAccessUrl / requestAccessNote). */
         @Override
         protected jakarta.ws.rs.core.Response createLoginForm(org.keycloak.forms.login.LoginFormsProvider form) {
             withRequestAccess(form, kc.getContext().getRealm());
