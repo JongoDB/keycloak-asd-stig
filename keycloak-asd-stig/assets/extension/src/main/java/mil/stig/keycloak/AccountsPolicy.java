@@ -263,8 +263,9 @@ final class AccountsPolicy {
     /** An account still being set up as a password account: nothing stored (no credential of any kind), no bound card, and
      *  tied to no provider (binding, federated link, pending provider invite, pending card). A temporary password gives it
      *  the sign-in method it was created for; it never adds a method to a card-only or provider-only account. */
+    static boolean passwordMethodAllowed(String recorded) { return true; }   // stub (red)
     static boolean stillSettingUp(boolean anyCredential, boolean cardBound, boolean binding, boolean federated,
-                                  boolean pendingInvite, boolean pendingCard) {
+                                  boolean pendingInvite, boolean pendingCard, String recordedMethods) {   // recordedMethods unused (red)
         return !accountInUse(anyCredential, cardBound) && !providerTied(binding, federated, pendingInvite, pendingCard);
     }
     static String tempPasswordRefusal(boolean enabled, boolean hasPassword, boolean stillSettingUp) {
