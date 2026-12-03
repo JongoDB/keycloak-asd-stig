@@ -40,6 +40,12 @@ public class StigUsernamePasswordFormFactory extends UsernamePasswordFormFactory
         /** The password page carries the realm's "Request access" address and note (shown by dod-stig's login.ftl only when
          *  valid; AccountsPolicy.requestAccessUrl / requestAccessNote). */
         @Override
+        protected jakarta.ws.rs.core.Response challenge(org.keycloak.authentication.AuthenticationFlowContext context,
+                jakarta.ws.rs.core.MultivaluedMap<String, String> formData) {
+            return super.challenge(context, formData);   // stub (red)
+        }
+
+        @Override
         protected jakarta.ws.rs.core.Response createLoginForm(org.keycloak.forms.login.LoginFormsProvider form) {
             org.keycloak.models.RealmModel realm = kc.getContext().getRealm();
             form.setAttribute("requestAccessUrl", AccountsPolicy.requestAccessUrl(realm.getAttribute(AccountsPolicy.REQUEST_ACCESS_URL)))

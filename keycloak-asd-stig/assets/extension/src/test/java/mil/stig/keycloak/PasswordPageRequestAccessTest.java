@@ -31,13 +31,19 @@ public final class PasswordPageRequestAccessTest {
         org.keycloak.forms.login.LoginFormsProvider[] self = new org.keycloak.forms.login.LoginFormsProvider[1];
         self[0] = proxy(org.keycloak.forms.login.LoginFormsProvider.class, (p, m, x) -> {
             if (m.getName().equals("setAttribute")) { calls.add("set " + x[0] + "=" + x[1]); return self[0]; }
-            if (m.getName().equals("createLoginUsernamePassword")) { calls.add("render"); return jakarta.ws.rs.core.Response.ok().build(); }
+            if (m.getName().equals("createLoginUsernamePassword")) { calls.add("render"); return null; }
             return m.getReturnType().isInstance(self[0]) ? self[0] : null;
         });
         org.keycloak.authentication.AuthenticationFlowContext ctx = proxy(org.keycloak.authentication.AuthenticationFlowContext.class,
-                (p, m, x) -> m.getName().equals("form") ? self[0] : m.getReturnType() == boolean.class ? false : null);
+                (p, m, x) -> m.getName().equals("form") ? self[0] : m.getName().equals("getRealm") ? realm
+                        : m.getReturnType() == boolean.class ? false : null);
 
-        StigUsernamePasswordFormFactory.Form f = (StigUsernamePasswordFormFactory.Form) new StigUsernamePasswordFormFactory().create(session);
+        // Keycloak's constructor needs WebAuthn classes the unit classpath lacks; the path under test touches no field
+        StigUsernamePasswordFormFactory.Form f;
+        try {
+            java.lang.reflect.Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); uf.setAccessible(true);
+            f = (StigUsernamePasswordFormFactory.Form) ((sun.misc.Unsafe) uf.get(null)).allocateInstance(StigUsernamePasswordFormFactory.Form.class);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
         f.challenge(ctx, new jakarta.ws.rs.core.MultivaluedHashMap<>());
         int render = calls.indexOf("render");
         t("the first view is rendered", render >= 0);
