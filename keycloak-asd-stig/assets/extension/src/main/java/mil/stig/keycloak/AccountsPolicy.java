@@ -260,11 +260,17 @@ final class AccountsPolicy {
     /** Why a temporary password is refused, or null. It REPLACES an existing password and never adds one: giving a card-only
      *  or provider-only account a password would add a sign-in method (a downgrade), which is a methods change, not a reset
      *  - the same gate as reset-password. An account still being set up has no password either: that is setup-email's. */
+    /** An account still being set up as a password account: nothing stored (no credential of any kind), no bound card, and
+     *  tied to no provider (binding, federated link, pending provider invite, pending card). A temporary password gives it
+     *  the sign-in method it was created for; it never adds a method to a card-only or provider-only account. */
     static boolean stillSettingUp(boolean anyCredential, boolean cardBound, boolean binding, boolean federated,
-                                  boolean pendingInvite, boolean pendingCard) { return false; }   // stub (red)
-    static String tempPasswordRefusal(boolean enabled, boolean hasPassword, boolean stillSettingUp) {   // stillSettingUp unused (red)
+                                  boolean pendingInvite, boolean pendingCard) {
+        return !accountInUse(anyCredential, cardBound) && !providerTied(binding, federated, pendingInvite, pendingCard);
+    }
+    static String tempPasswordRefusal(boolean enabled, boolean hasPassword, boolean stillSettingUp) {
         if (!enabled) return "the account is disabled: enable it first";
-        if (!hasPassword) return "the account has no password (still being set up: setup-email; card or provider only: not a password account)";
+        if (!hasPassword && !stillSettingUp)
+            return "the account has no password and is card- or provider-only (or holds another credential): not a password account";
         return null;
     }
     /** Whether an account is tied to an identity provider for the e-mail rule: a binding, a federated link, a pending

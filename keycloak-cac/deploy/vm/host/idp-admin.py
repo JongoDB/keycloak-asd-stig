@@ -132,7 +132,8 @@ DEFAULT_ONBOARDING_CLIENT = "idp-onboarding"
 # What an onboarding client may do (stig-extensions' admin-API profile, stig.admin-api.operations): the four the profile
 # always knew, and the portal operations (stig-extensions capability admin-api-profile=3), each off unless listed.
 ONBOARDING_LEGACY_OPS = ("create", "setup-email", "disable", "membership")
-ONBOARDING_PORTAL_OPS = ("reset-otp", "reset-password", "unlock", "logout", "link-cac", "unlink-cac", "replace-cac", "status")
+ONBOARDING_PORTAL_OPS = ("reset-otp", "reset-password", "unlock", "logout", "link-cac", "unlink-cac", "replace-cac", "status",
+                         "enable", "require-otp", "temp-password", "update-profile", "classroom")
 ONBOARDING_OPERATIONS = ONBOARDING_LEGACY_OPS + ONBOARDING_PORTAL_OPS
 # by default the portal never disables (offboarding = removing the app's roles); a whole-account disable is a hand-off
 ONBOARDING_DEFAULT_OPS = ("create", "setup-email", "membership")
