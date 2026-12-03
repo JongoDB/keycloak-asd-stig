@@ -83,6 +83,8 @@ public final class AccountAdminOpsTest {
         t("recorded: Microsoft-only refuses", AccountsPolicy.passwordMethodAllowed("entra"), false);
         t("recorded: malformed refuses (fail closed)", AccountsPolicy.passwordMethodAllowed("passwordx"), false);
         t("recorded: an unknown method refuses", AccountsPolicy.passwordMethodAllowed("password,sms"), false);
+        t("recorded: upper case is not what create writes (refused, fail closed)", AccountsPolicy.passwordMethodAllowed("PASSWORD"), false);
+        t("recorded: mixed case is not what create writes (refused, fail closed)", AccountsPolicy.passwordMethodAllowed("Cac,Password"), false);
         t("a card-only account whose card was unlinked is NOT 'still setting up'",
                 AccountsPolicy.stillSettingUp(false, false, false, false, false, false, "cac"), false);
         t("an invited password account is still setting up", AccountsPolicy.stillSettingUp(false, false, false, false, false, false, "password"), true);
