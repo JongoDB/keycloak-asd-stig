@@ -57,9 +57,20 @@ public final class AccountAdminOpsTest {
 
         // temp-password REPLACES a password; it never ADDS one (that would add a sign-in method to a card-only or provider-only
         // account - a downgrade - which is a methods change, not a reset). The same gate as reset-password.
-        t("temp-password: an enabled account with a password", AccountsPolicy.tempPasswordRefusal(true, true) == null, true);
-        t("temp-password: no stored password refused", AccountsPolicy.tempPasswordRefusal(true, false) != null, true);
-        t("temp-password: a disabled account refused", AccountsPolicy.tempPasswordRefusal(false, true) != null, true);
+        t("temp-password: an enabled account with a password", AccountsPolicy.tempPasswordRefusal(true, true, false) == null, true);
+        t("temp-password: no password and not being set up: refused", AccountsPolicy.tempPasswordRefusal(true, false, false) != null, true);
+        t("temp-password: a disabled account refused", AccountsPolicy.tempPasswordRefusal(false, true, false) != null, true);
+        t("temp-password: a disabled account being set up: still refused", AccountsPolicy.tempPasswordRefusal(false, false, true) != null, true);
+        t("temp-password: an invited password account not yet set up: allowed", AccountsPolicy.tempPasswordRefusal(true, false, true) == null, true);
+        // still being set up = no stored credential, no bound card, and tied to no provider (args: anyCredential, cardBound,
+        // entraBinding, federated, pendingInvite, pendingCard)
+        t("setting up: nothing stored, no card, no provider", AccountsPolicy.stillSettingUp(false, false, false, false, false, false), true);
+        t("setting up: not a card-only account (card bound)", AccountsPolicy.stillSettingUp(false, true, false, false, false, false), false);
+        t("setting up: not a Microsoft-only account (binding)", AccountsPolicy.stillSettingUp(false, false, true, false, false, false), false);
+        t("setting up: not with a federated link", AccountsPolicy.stillSettingUp(false, false, false, true, false, false), false);
+        t("setting up: not with a pending provider invite", AccountsPolicy.stillSettingUp(false, false, false, false, true, false), false);
+        t("setting up: not with a pending card", AccountsPolicy.stillSettingUp(false, false, false, false, false, true), false);
+        t("setting up: not with any stored credential (e.g. a passkey)", AccountsPolicy.stillSettingUp(true, false, false, false, false, false), false);
 
         // ---- update-profile: POST users/{id}/profile with firstName / lastName / email only. A POST, not a PATCH: the admin
         //      REST's CORS preflight allows GET, PUT, POST and DELETE, so a browser PATCH would never arrive

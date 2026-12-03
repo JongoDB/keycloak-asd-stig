@@ -260,7 +260,9 @@ final class AccountsPolicy {
     /** Why a temporary password is refused, or null. It REPLACES an existing password and never adds one: giving a card-only
      *  or provider-only account a password would add a sign-in method (a downgrade), which is a methods change, not a reset
      *  - the same gate as reset-password. An account still being set up has no password either: that is setup-email's. */
-    static String tempPasswordRefusal(boolean enabled, boolean hasPassword) {
+    static boolean stillSettingUp(boolean anyCredential, boolean cardBound, boolean binding, boolean federated,
+                                  boolean pendingInvite, boolean pendingCard) { return false; }   // stub (red)
+    static String tempPasswordRefusal(boolean enabled, boolean hasPassword, boolean stillSettingUp) {   // stillSettingUp unused (red)
         if (!enabled) return "the account is disabled: enable it first";
         if (!hasPassword) return "the account has no password (still being set up: setup-email; card or provider only: not a password account)";
         return null;

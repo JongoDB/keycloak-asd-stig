@@ -794,7 +794,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             Pre p = pre("temp-password", id, refQ, true);
             if (p.refused() != null) return p.refused();
             UserModel u = p.user();
-            String tpWhy = AccountsPolicy.tempPasswordRefusal(u.isEnabled(), hasCredential(u, PasswordCredentialModel.TYPE));
+            String tpWhy = AccountsPolicy.tempPasswordRefusal(u.isEnabled(), hasCredential(u, PasswordCredentialModel.TYPE), false);
             if (tpWhy != null) {
                 refused("temp-password", "account " + u.getUsername() + ": " + tpWhy);
                 return err(Response.Status.CONFLICT, tpWhy);
