@@ -39,17 +39,27 @@ public class StigUsernamePasswordFormFactory extends UsernamePasswordFormFactory
 
         /** The password page carries the realm's "Request access" address and note (shown by dod-stig's login.ftl only when
          *  valid; AccountsPolicy.requestAccessUrl / requestAccessNote). */
+        /** The password page's FIRST view. Keycloak renders it here with createLoginUsernamePassword(), never through
+         *  createLoginForm, so the Request access address and note are set here too (the same body as Keycloak 26.8.2's,
+         *  plus the two attributes). Re-check this override when Keycloak is upgraded. */
         @Override
         protected jakarta.ws.rs.core.Response challenge(org.keycloak.authentication.AuthenticationFlowContext context,
                 jakarta.ws.rs.core.MultivaluedMap<String, String> formData) {
-            return super.challenge(context, formData);   // stub (red)
+            org.keycloak.forms.login.LoginFormsProvider forms = context.form();
+            if (!formData.isEmpty()) forms.setFormData(formData);
+            withRequestAccess(forms, context.getRealm());
+            return forms.createLoginUsernamePassword();
+        }
+
+        /** The realm's Request access address and note, each only when valid (AccountsPolicy). */
+        static void withRequestAccess(org.keycloak.forms.login.LoginFormsProvider form, org.keycloak.models.RealmModel realm) {
+            form.setAttribute("requestAccessUrl", AccountsPolicy.requestAccessUrl(realm.getAttribute(AccountsPolicy.REQUEST_ACCESS_URL)))
+                .setAttribute("requestAccessNote", AccountsPolicy.requestAccessNote(realm.getAttribute(AccountsPolicy.REQUEST_ACCESS_NOTE)));
         }
 
         @Override
         protected jakarta.ws.rs.core.Response createLoginForm(org.keycloak.forms.login.LoginFormsProvider form) {
-            org.keycloak.models.RealmModel realm = kc.getContext().getRealm();
-            form.setAttribute("requestAccessUrl", AccountsPolicy.requestAccessUrl(realm.getAttribute(AccountsPolicy.REQUEST_ACCESS_URL)))
-                .setAttribute("requestAccessNote", AccountsPolicy.requestAccessNote(realm.getAttribute(AccountsPolicy.REQUEST_ACCESS_NOTE)));
+            withRequestAccess(form, kc.getContext().getRealm());
             return super.createLoginForm(form);
         }
 
