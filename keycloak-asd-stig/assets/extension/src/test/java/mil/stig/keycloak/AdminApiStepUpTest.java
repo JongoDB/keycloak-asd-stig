@@ -146,7 +146,7 @@ public final class AdminApiStepUpTest {
         t("status listed: GET users/{bad id}/status refused", AdminApiStepUp.decide(P, null, "status", "GET", s("stig-accounts", "users", "a;b", "status"), NOW, NOW), Verdict.REFUSE);
         t("status listed: other reads unaffected", AdminApiStepUp.decide(P, null, "status", "GET", s("users", U, "groups"), null, NOW), Verdict.ALLOW);
         t("a list naming every operation parses", AdminApiStepUp.operations(String.join(",", AdminApiStepUp.OPERATIONS)), AdminApiStepUp.OPERATIONS);
-        t("twelve operations in all", AdminApiStepUp.OPERATIONS.size(), 12);
+        t("seventeen operations in all (enable, require-otp, temp-password, update-profile, classroom)", AdminApiStepUp.OPERATIONS.size(), 17);
         t("fresh: at the max age", AdminApiStepUp.fresh(NOW - 300, 300, NOW), true);
         t("fresh: one second past", AdminApiStepUp.fresh(NOW - 301, 300, NOW), false);
         t("fresh: a malformed max age is never fresh", AdminApiStepUp.fresh(NOW, -1, NOW), false);

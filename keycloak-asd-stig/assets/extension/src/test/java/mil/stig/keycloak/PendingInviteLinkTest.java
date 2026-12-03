@@ -127,8 +127,27 @@ public final class PendingInviteLinkTest {
         t("signIn: a string", AccountsPolicy.signInMethods("entra"), List.of("entra"));
         t("signIn: absent = password", AccountsPolicy.signInMethods(null), List.of("password"));
         t("signIn: [entra, cac] = both, sorted", AccountsPolicy.signInMethods(List.of("entra", "cac")), List.of("cac", "entra"));
-        t("signIn: [password, cac] refused", AccountsPolicy.signInMethods(List.of("password", "cac")), null);
+        // A password AND a card on one account, created together (either works at the STIG Browser flow's alternatives)
+        t("signIn: [password, cac] = both, sorted", AccountsPolicy.signInMethods(List.of("password", "cac")), List.of("cac", "password"));
+        t("signIn: [cac, password] = both, sorted", AccountsPolicy.signInMethods(List.of("cac", "password")), List.of("cac", "password"));
+        t("signIn: [password, entra] refused (the provider's first sign-in binds; no password with it)",
+                AccountsPolicy.signInMethods(List.of("password", "entra")), null);
+        t("signIn: [cac, password, entra] refused", AccountsPolicy.signInMethods(List.of("cac", "password", "entra")), null);
+        t("signIn: [password, password] refused", AccountsPolicy.signInMethods(List.of("password", "password")), null);
+        t("signIn: [password] alone in a list refused (the string form is the one way to say it)", AccountsPolicy.signInMethods(List.of("password")), null);
         t("signIn: [] refused", AccountsPolicy.signInMethods(List.of()), null);
+        // what a create sets up for each method set: a password set-up mail (and so a lifespan) only when "password" is asked for
+        t("set-up mail: password", AccountsPolicy.passwordSetup(List.of("password")), true);
+        t("set-up mail: card + password", AccountsPolicy.passwordSetup(List.of("cac", "password")), true);
+        t("set-up mail: card only", AccountsPolicy.passwordSetup(List.of("cac")), false);
+        t("set-up mail: provider + card", AccountsPolicy.passwordSetup(List.of("cac", "entra")), false);
+        // what a create does with the named card. Card + password: a LINK REQUEST for that card (bound only when the holder,
+        // signed in with their own password and OTP, presents it) - never bound at create, or a delegate's own card would be a
+        // hidden second way into a real person's working account
+        t("card at create: card only binds now", "bind".equals(AccountsPolicy.cardAtCreate(List.of("cac"))), true);
+        t("card at create: provider + card is a pending invite", "invite".equals(AccountsPolicy.cardAtCreate(List.of("cac", "entra"))), true);
+        t("card at create: card + password is a link request", "link".equals(AccountsPolicy.cardAtCreate(List.of("cac", "password"))), true);
+        t("card at create: password only, none", "none".equals(AccountsPolicy.cardAtCreate(List.of("password"))), true);
         t("signIn: [cac, entra] (the other order) = both", AccountsPolicy.signInMethods(List.of("cac", "entra")), List.of("cac", "entra"));
         t("signIn: [entra, entra] (a duplicate) refused", AccountsPolicy.signInMethods(List.of("entra", "entra")), null);
         t("signIn: [password] (password in a list) refused", AccountsPolicy.signInMethods(List.of("password")), null);

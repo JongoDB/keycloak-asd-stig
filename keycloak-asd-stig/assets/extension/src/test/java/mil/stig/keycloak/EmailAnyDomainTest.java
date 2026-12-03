@@ -17,6 +17,14 @@ public final class EmailAnyDomainTest {
         t("suffix entries unchanged: .mil allows x.mil", AccountsPolicy.emailDomainAllowed("ann@army.mil", ".mil"), true);
         t("suffix entries unchanged: .mil refuses gmail", AccountsPolicy.emailDomainAllowed("ann@gmail.com", ".mil"), false);
         t("an empty value still refuses everything", AccountsPolicy.emailDomainAllowed("ann@gmail.com", ""), false);
+        // the lone * still demands a valid address (defence for any future caller that skips its own check)
+        t("* refuses an address with a space", AccountsPolicy.emailDomainAllowed("ann lee@gmail.com", "*"), false);
+        t("* refuses an address with two @", AccountsPolicy.emailDomainAllowed("ann@x@gmail.com", "*"), false);
+        // fail closed on look-alikes of a lone *
+        t("\"*,\" is not a lone * (refused)", AccountsPolicy.emailDomainAllowed("ann@gmail.com", "*,"), false);
+        t("* with a non-breaking space is not a lone * (refused)", AccountsPolicy.emailDomainAllowed("ann@gmail.com", "*\u00a0"), false);
+        t("* with an ideographic space is not a lone * (refused)", AccountsPolicy.emailDomainAllowed("ann@gmail.com", "\u3000*"), false);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }
