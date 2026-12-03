@@ -501,6 +501,9 @@ final class AccountsPolicy {
     static boolean emailDomainAllowed(String email, String domains) {
         if (email == null || email.indexOf('@') < 0) return false;
         String d = email.substring(email.lastIndexOf('@') + 1).toLowerCase(java.util.Locale.ROOT);
+        // a lone "*": any address with a domain (the deployment decides elsewhere, e.g. at approval). Mixed with other
+        // entries, "*" fails DOMAIN_ENTRY below and the whole value refuses everything, like any malformed value.
+        if (domains != null && domains.trim().equals("*")) return !d.isEmpty() && validEmail(email.trim());
         java.util.List<String> entries = new java.util.ArrayList<>();
         for (String e : (domains == null ? DEFAULT_EMAIL_DOMAINS : domains).split(",", -1)) {
             String x = e.trim().toLowerCase(java.util.Locale.ROOT);
