@@ -76,7 +76,9 @@ public final class AccountAdminOpsTest {
         t("recorded: blank allows a password", AccountsPolicy.passwordMethodAllowed("  "), true);
         t("recorded: password", AccountsPolicy.passwordMethodAllowed("password"), true);
         t("recorded: cac,password", AccountsPolicy.passwordMethodAllowed("cac,password"), true);
-        t("recorded: entra,password", AccountsPolicy.passwordMethodAllowed("entra,password"), true);
+        t("recorded: entra,password is not a shape create records (refused, fail closed)", AccountsPolicy.passwordMethodAllowed("entra,password"), false);
+        t("recorded: cac,entra has no password", AccountsPolicy.passwordMethodAllowed("cac,entra"), false);
+        t("recorded: spaces around the entries are ignored", AccountsPolicy.passwordMethodAllowed(" cac , password "), true);
         t("recorded: card-only refuses", AccountsPolicy.passwordMethodAllowed("cac"), false);
         t("recorded: Microsoft-only refuses", AccountsPolicy.passwordMethodAllowed("entra"), false);
         t("recorded: malformed refuses (fail closed)", AccountsPolicy.passwordMethodAllowed("passwordx"), false);
