@@ -19,6 +19,8 @@ public final class EmailAnyDomainTest {
         t("an empty value still refuses everything", AccountsPolicy.emailDomainAllowed("ann@gmail.com", ""), false);
         // the lone * still demands a valid address (defence for any future caller that skips its own check)
         t("* refuses an address with a space", AccountsPolicy.emailDomainAllowed("ann lee@gmail.com", "*"), false);
+        t("* refuses a non-ASCII (non-punycode) domain", AccountsPolicy.emailDomainAllowed("ann@b\u00fccher.de", "*"), false);
+        t("* allows a punycode domain", AccountsPolicy.emailDomainAllowed("ann@xn--bcher-kva.de", "*"), true);
         t("* refuses an address with two @", AccountsPolicy.emailDomainAllowed("ann@x@gmail.com", "*"), false);
         // fail closed on look-alikes of a lone *
         t("\"*,\" is not a lone * (refused)", AccountsPolicy.emailDomainAllowed("ann@gmail.com", "*,"), false);
