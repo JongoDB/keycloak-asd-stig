@@ -260,12 +260,25 @@ final class AccountsPolicy {
     /** Why a temporary password is refused, or null. It REPLACES an existing password and never adds one: giving a card-only
      *  or provider-only account a password would add a sign-in method (a downgrade), which is a methods change, not a reset
      *  - the same gate as reset-password. An account still being set up has no password either: that is setup-email's. */
-    /** An account still being set up as a password account: nothing stored (no credential of any kind), no bound card, and
-     *  tied to no provider (binding, federated link, pending provider invite, pending card). A temporary password gives it
-     *  the sign-in method it was created for; it never adds a method to a card-only or provider-only account. */
+    /** An account still being set up as a password account: nothing stored (no credential of any kind), no bound card,
+     *  tied to no provider (binding, federated link, pending provider invite, pending card), AND recorded as a password
+     *  account (passwordMethodAllowed). A temporary password gives it the sign-in method it was created for; it never adds
+     *  a method to a card-only or provider-only account, including one whose card was unlinked. */
+    /** Whether an account's RECORDED sign-in methods (stig_signin_methods, the comma list create writes) allow it a
+     *  password: unset or blank (accounts made before the attribute, or by the operator tool) yes; otherwise only a shape
+     *  create accepts (signInMethods) that includes "password". A card-only or provider-only account - even one whose
+     *  card was since unlinked - is never given a password this way; anything malformed fails closed. */
+    static boolean passwordMethodAllowed(String recorded) {
+        if (recorded == null || recorded.isBlank()) return true;
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        for (String x : recorded.split(",", -1)) parts.add(x.trim());
+        java.util.List<String> m = signInMethods(parts.size() == 1 ? parts.get(0) : parts);
+        return m != null && m.contains("password");
+    }
     static boolean stillSettingUp(boolean anyCredential, boolean cardBound, boolean binding, boolean federated,
-                                  boolean pendingInvite, boolean pendingCard) {
-        return !accountInUse(anyCredential, cardBound) && !providerTied(binding, federated, pendingInvite, pendingCard);
+                                  boolean pendingInvite, boolean pendingCard, String recordedMethods) {
+        return !accountInUse(anyCredential, cardBound) && !providerTied(binding, federated, pendingInvite, pendingCard)
+                && passwordMethodAllowed(recordedMethods);
     }
     static String tempPasswordRefusal(boolean enabled, boolean hasPassword, boolean stillSettingUp) {
         if (!enabled) return "the account is disabled: enable it first";

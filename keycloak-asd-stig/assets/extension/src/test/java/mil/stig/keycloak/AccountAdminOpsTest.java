@@ -64,13 +64,30 @@ public final class AccountAdminOpsTest {
         t("temp-password: an invited password account not yet set up: allowed", AccountsPolicy.tempPasswordRefusal(true, false, true) == null, true);
         // still being set up = no stored credential, no bound card, and tied to no provider (args: anyCredential, cardBound,
         // entraBinding, federated, pendingInvite, pendingCard)
-        t("setting up: nothing stored, no card, no provider", AccountsPolicy.stillSettingUp(false, false, false, false, false, false), true);
-        t("setting up: not a card-only account (card bound)", AccountsPolicy.stillSettingUp(false, true, false, false, false, false), false);
-        t("setting up: not a Microsoft-only account (binding)", AccountsPolicy.stillSettingUp(false, false, true, false, false, false), false);
-        t("setting up: not with a federated link", AccountsPolicy.stillSettingUp(false, false, false, true, false, false), false);
-        t("setting up: not with a pending provider invite", AccountsPolicy.stillSettingUp(false, false, false, false, true, false), false);
-        t("setting up: not with a pending card", AccountsPolicy.stillSettingUp(false, false, false, false, false, true), false);
-        t("setting up: not with any stored credential (e.g. a passkey)", AccountsPolicy.stillSettingUp(true, false, false, false, false, false), false);
+        t("setting up: nothing stored, no card, no provider", AccountsPolicy.stillSettingUp(false, false, false, false, false, false, null), true);
+        t("setting up: not a card-only account (card bound)", AccountsPolicy.stillSettingUp(false, true, false, false, false, false, null), false);
+        t("setting up: not a Microsoft-only account (binding)", AccountsPolicy.stillSettingUp(false, false, true, false, false, false, null), false);
+        t("setting up: not with a federated link", AccountsPolicy.stillSettingUp(false, false, false, true, false, false, null), false);
+        t("setting up: not with a pending provider invite", AccountsPolicy.stillSettingUp(false, false, false, false, true, false, null), false);
+        t("setting up: not with a pending card", AccountsPolicy.stillSettingUp(false, false, false, false, false, true, null), false);
+        t("setting up: not with any stored credential (e.g. a passkey)", AccountsPolicy.stillSettingUp(true, false, false, false, false, false, null), false);
+        // the account's RECORDED sign-in methods (stig_signin_methods) must allow a password (unset: older accounts, allowed)
+        t("recorded: unset allows a password", AccountsPolicy.passwordMethodAllowed(null), true);
+        t("recorded: blank allows a password", AccountsPolicy.passwordMethodAllowed("  "), true);
+        t("recorded: password", AccountsPolicy.passwordMethodAllowed("password"), true);
+        t("recorded: cac,password", AccountsPolicy.passwordMethodAllowed("cac,password"), true);
+        t("recorded: entra,password is not a shape create records (refused, fail closed)", AccountsPolicy.passwordMethodAllowed("entra,password"), false);
+        t("recorded: cac,entra has no password", AccountsPolicy.passwordMethodAllowed("cac,entra"), false);
+        t("recorded: spaces around the entries are ignored", AccountsPolicy.passwordMethodAllowed(" cac , password "), true);
+        t("recorded: card-only refuses", AccountsPolicy.passwordMethodAllowed("cac"), false);
+        t("recorded: Microsoft-only refuses", AccountsPolicy.passwordMethodAllowed("entra"), false);
+        t("recorded: malformed refuses (fail closed)", AccountsPolicy.passwordMethodAllowed("passwordx"), false);
+        t("recorded: an unknown method refuses", AccountsPolicy.passwordMethodAllowed("password,sms"), false);
+        t("a card-only account whose card was unlinked is NOT 'still setting up'",
+                AccountsPolicy.stillSettingUp(false, false, false, false, false, false, "cac"), false);
+        t("an invited password account is still setting up", AccountsPolicy.stillSettingUp(false, false, false, false, false, false, "password"), true);
+        t("an account with no recorded methods and nothing held is still setting up",
+                AccountsPolicy.stillSettingUp(false, false, false, false, false, false, null), true);
 
         // ---- update-profile: POST users/{id}/profile with firstName / lastName / email only. A POST, not a PATCH: the admin
         //      REST's CORS preflight allows GET, PUT, POST and DELETE, so a browser PATCH would never arrive

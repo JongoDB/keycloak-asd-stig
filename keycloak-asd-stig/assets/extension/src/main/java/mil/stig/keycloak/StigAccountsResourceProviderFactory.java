@@ -804,7 +804,8 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                     u.getFirstAttribute(StigBindingsResourceProviderFactory.ENTRA) != null,
                     session.users().getFederatedIdentitiesStream(realm, u).findAny().isPresent(),
                     u.getFirstAttribute(PendingInviteLink.PENDING_MARKER) != null,
-                    tcas.stream().anyMatch(c -> u.getFirstAttribute(c + AccountsPolicy.PENDING_SUFFIX) != null));
+                    tcas.stream().anyMatch(c -> u.getFirstAttribute(c + AccountsPolicy.PENDING_SUFFIX) != null),
+                    u.getFirstAttribute(AccountsPolicy.SIGNIN_METHODS));
             String tpWhy = AccountsPolicy.tempPasswordRefusal(u.isEnabled(), hasCredential(u, PasswordCredentialModel.TYPE), tSettingUp);
             if (tpWhy != null) {
                 refused("temp-password", "account " + u.getUsername() + ": " + tpWhy);
