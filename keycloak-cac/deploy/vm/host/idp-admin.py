@@ -700,6 +700,25 @@ def entra_member_domain(a):
         sys.exit("REFUSED: no Entra member domain: set entra.memberDomain in %s or pass --member-domain" % ADMIN_CONFIG_FILE)
     return d
 
+def entra_provider_rep(a, urls, secret, upn_claim, member_domain):
+    """The `entra` identity provider's representation (cmd_entra writes it as is)."""
+    return {"alias": "entra", "displayName": (_AC.get("entra") or {}).get("displayName") or "Microsoft Entra ID", "providerId": "oidc", "enabled": bool(a.enable),
+           "trustEmail": False, "storeToken": False, "addReadTokenRoleOnCreate": False, "linkOnly": False,
+           "hideOnLogin": not a.enable,
+           "firstBrokerLoginFlowAlias": "STIG First Broker Link by Admin", "postBrokerLoginFlowAlias": "STIG Post Broker Login",
+           "config": {"issuer": urls["issuer"], "authorizationUrl": urls["authorizationUrl"],
+                      "tokenUrl": urls["tokenUrl"], "logoutUrl": urls["logoutUrl"],
+                      "jwksUrl": urls["jwksUrl"], "useJwksUrl": "true", "validateSignature": "true",
+                      "clientId": a.client_id, "clientSecret": secret, "clientAuthMethod": "client_secret_post",
+                      "defaultScope": "openid profile email", "pkceEnabled": "true", "pkceMethod": "S256",
+                      "syncMode": "IMPORT", "backchannelSupported": "false", "disableUserInfo": "true",
+                      # fresh sign-in: an application's reauth (prompt=login / max_age) is passed on, so Entra re-authenticates too
+                      "passMaxAge": "true", "prompt": "", "loginHint": "false", "uiLocales": "false",
+                      "guiOrder": "10", "isAccessTokenJWT": "false", "hideOnLoginPage": str(not a.enable).lower(),
+                      # members of the tenant with a UPN in the member domain only: guests (#EXT#, other domains) refused
+                      "filteredByClaim": "true", "claimFilterName": upn_claim,
+                      "claimFilterValue": "^[A-Za-z0-9._%%+-]+@%s$" % re.escape(member_domain)}}
+
 def cmd_entra(a):
     member_domain = entra_member_domain(a)
     kc = KC()
@@ -757,22 +776,7 @@ def cmd_entra(a):
     print("entra: the %s endpoints (issuer %s); the UPN is read from the %s claim" % (endpoint, urls["issuer"], upn_claim))
     # DISABLED (not merely hidden: a hidden provider still accepts kc_idp_hint / the broker URL) until --enable, the
     # step after tenant admin consent and a Conditional Access policy requiring MFA for this app registration.
-    rep = {"alias": "entra", "displayName": (_AC.get("entra") or {}).get("displayName") or "Microsoft Entra ID", "providerId": "oidc", "enabled": bool(a.enable),
-           "trustEmail": False, "storeToken": False, "addReadTokenRoleOnCreate": False, "linkOnly": False,
-           "hideOnLogin": not a.enable,
-           "firstBrokerLoginFlowAlias": "STIG First Broker Link by Admin", "postBrokerLoginFlowAlias": "STIG Post Broker Login",
-           "config": {"issuer": urls["issuer"], "authorizationUrl": urls["authorizationUrl"],
-                      "tokenUrl": urls["tokenUrl"], "logoutUrl": urls["logoutUrl"],
-                      "jwksUrl": urls["jwksUrl"], "useJwksUrl": "true", "validateSignature": "true",
-                      "clientId": a.client_id, "clientSecret": secret, "clientAuthMethod": "client_secret_post",
-                      "defaultScope": "openid profile email", "pkceEnabled": "true", "pkceMethod": "S256",
-                      "syncMode": "IMPORT", "backchannelSupported": "false", "disableUserInfo": "true",
-                      # fresh sign-in: an application's reauth (prompt=login / max_age) is passed on, so Entra re-authenticates too
-                      "passMaxAge": "true", "prompt": "", "loginHint": "false", "uiLocales": "false",
-                      "guiOrder": "10", "isAccessTokenJWT": "false", "hideOnLoginPage": str(not a.enable).lower(),
-                      # members of the tenant with a UPN in the member domain only: guests (#EXT#, other domains) refused
-                      "filteredByClaim": "true", "claimFilterName": upn_claim,
-                      "claimFilterValue": "^[A-Za-z0-9._%%+-]+@%s$" % re.escape(member_domain)}}
+    rep = entra_provider_rep(a, urls, secret, upn_claim, member_domain)
     cur = kc.api("GET", "/identity-provider/instances/entra", ok404=True)
     if cur is None:
         kc.api("POST", "/identity-provider/instances", rep); print("entra: created")
