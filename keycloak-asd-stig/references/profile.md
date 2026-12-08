@@ -26,7 +26,7 @@ Defaults are the STIG values - only change them to be **stricter** (organization
 | `realm.display_name` | string | `Application` | Shown on the login page and as WebAuthn RP name | - |
 | `auth_mode` | `cac` \| `cac_or_mfa` \| `mfa` | `cac_or_mfa` | `cac`: certificate only (password rules become N/A). `cac_or_mfa`: certificate, or password + second factor for people without a card. `mfa`: no PKI - V-222524/525 stay Open | V-222524..528 |
 | `mfa` | `otp` \| `webauthn` | `otp` | Second factor on the password path | V-222526, V-222530 |
-| `otp_algorithm` | `HmacSHA1` \| `HmacSHA256` \| `HmacSHA512` | `HmacSHA256` | The TOTP HMAC. Microsoft Authenticator and many other apps compute only `HmacSHA1` for a third-party account, so their codes never match the other two. Keycloak stores the algorithm on each OTP credential: a change affects new enrolments only. HMAC-SHA-1 remains an approved HMAC (NIST SP 800-131A); the STIG checks only that codes are single-use and short-lived | - |
+| `otp_algorithm` | `HmacSHA1` \| `HmacSHA256` \| `HmacSHA512` | `HmacSHA256` | The TOTP HMAC. Microsoft Authenticator and many other apps compute only `HmacSHA1` for a third-party account, so their codes never match the other two. **The users' realm only:** the administrators' realm keeps `HmacSHA256`. Keycloak stores the algorithm on each OTP credential: a change affects new enrolments only. HMAC-SHA-1 remains an approved HMAC (NIST SP 800-131A); the STIG checks only that codes are single-use and short-lived | - |
 
 ## `x509` - CAC / PIV authenticator
 

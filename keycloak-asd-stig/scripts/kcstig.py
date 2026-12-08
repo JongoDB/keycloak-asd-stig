@@ -33,7 +33,7 @@ DEFAULTS = {
     "mfa": "otp",                       # second factor on the password path: otp | webauthn
     # TOTP HMAC: HmacSHA1 | HmacSHA256 | HmacSHA512. Microsoft Authenticator (and many other apps) compute only
     # HmacSHA1 for a third-party account; Keycloak stores the algorithm on each credential, so a change affects new
-    # enrolments only.
+    # enrolments only. The users' realm only: the administrators' realm keeps HmacSHA256.
     "otp_algorithm": "HmacSHA256",
     "x509": {
         "mapping_attribute": "cac_upn",
@@ -240,7 +240,7 @@ def realm_settings(p, *, admin_realm=False, event_types=None, extension=True):
         "revokeRefreshToken": True, "refreshTokenMaxReuse": 0,
         # V-2225xx passwords (N/A when CAC-only but harmless and protects admin break-glass)
         "passwordPolicy": password_policy(p, extension),
-        "otpPolicyType": "totp", "otpPolicyAlgorithm": p["otp_algorithm"], "otpPolicyDigits": 6,
+        "otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA256" if admin_realm else p["otp_algorithm"], "otpPolicyDigits": 6,
         "otpPolicyPeriod": 30, "otpPolicyLookAheadWindow": 1, "otpPolicyCodeReusable": False,
         "webAuthnPolicyUserVerificationRequirement": "required",
         "webAuthnPolicyAuthenticatorAttachment": "cross-platform",
