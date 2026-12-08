@@ -712,11 +712,12 @@ def entra_provider_rep(a, urls, secret, upn_claim, member_domain):
                       "clientId": a.client_id, "clientSecret": secret, "clientAuthMethod": "client_secret_post",
                       "defaultScope": "openid profile email", "pkceEnabled": "true", "pkceMethod": "S256",
                       "syncMode": "IMPORT", "backchannelSupported": "false", "disableUserInfo": "true",
-                      # fresh sign-in: an application's reauth sends prompt=login, which is passed on, so Entra asks again.
-                      # max_age is NOT passed on: Keycloak would then require Entra's auth_time to be within max_age (0 s for
-                      # a reauth) of its own check, which no interactive sign-in can meet - every step-up ended on
-                      # "Unexpected error when authenticating with identity provider".
-                      "passMaxAge": "false", "prompt": "", "loginHint": "false", "uiLocales": "false",
+                      # fresh sign-in: prompt=login on EVERY request to Entra, so each sign-in through it is a real one -
+                      # including an application's step-up that asks only for max_age (it would otherwise be satisfied by
+                      # Entra's still-open session). max_age is NOT passed on: Keycloak would then require Entra's
+                      # auth_time to be within max_age (0 s for a reauth) of its own check, which no interactive sign-in
+                      # can meet - every step-up ended on "Unexpected error when authenticating with identity provider".
+                      "passMaxAge": "false", "prompt": "login", "loginHint": "false", "uiLocales": "false",
                       "guiOrder": "10", "isAccessTokenJWT": "false", "hideOnLoginPage": str(not a.enable).lower(),
                       # members of the tenant with a UPN in the member domain only: guests (#EXT#, other domains) refused
                       "filteredByClaim": "true", "claimFilterName": upn_claim,
