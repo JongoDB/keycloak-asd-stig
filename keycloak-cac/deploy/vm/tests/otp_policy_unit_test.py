@@ -3,7 +3,8 @@
 
 What it proves: the realm's OTP algorithm defaults to HmacSHA256; a profile may choose HmacSHA1 (what Microsoft
 Authenticator and most other authenticator apps compute for a third-party account) or HmacSHA512; anything else stops
-the load; and the setting is a known profile key, not a misspelling.
+the load; and the setting is a known profile key, not a misspelling; and it applies to the users' realm only (the
+administrators' realm keeps HmacSHA256).
 
   python3 otp_policy_unit_test.py [--kcstig <keycloak-asd-stig checkout>/keycloak-asd-stig]
 """
@@ -45,6 +46,8 @@ for bad in ("SHA1", "HmacMD5", "", "hmacsha1", 1):
     p, _, ex = load({"otp_algorithm": bad})
     check("otp_algorithm %r stops the load" % (bad,), p is None and ex and "otp_algorithm" in ex, ex)
 p, _, _ = load({"otp_algorithm": "HmacSHA1"})
+adm = K.realm_settings(p, admin_realm=True)["otpPolicyAlgorithm"]
+check("the administrators' realm keeps HmacSHA256 whatever otp_algorithm says", adm == "HmacSHA256", adm)
 rs = K.realm_settings(p)
 check("the rest of the OTP policy is unchanged (totp, 6 digits, 30 s, not reusable)",
       (rs["otpPolicyType"], rs["otpPolicyDigits"], rs["otpPolicyPeriod"], rs["otpPolicyCodeReusable"]) == ("totp", 6, 30, False),
