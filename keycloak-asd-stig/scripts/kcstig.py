@@ -31,6 +31,10 @@ DEFAULTS = {
     "realm": {"name": "app", "display_name": "Application"},
     "auth_mode": "cac_or_mfa",          # cac | cac_or_mfa | mfa
     "mfa": "otp",                       # second factor on the password path: otp | webauthn
+    # TOTP HMAC: HmacSHA1 | HmacSHA256 | HmacSHA512. Microsoft Authenticator (and many other apps) compute only
+    # HmacSHA1 for a third-party account; Keycloak stores the algorithm on each credential, so a change affects new
+    # enrolments only. The users' realm only: the administrators' realm keeps HmacSHA256.
+    "otp_algorithm": "HmacSHA256",
     "x509": {
         "mapping_attribute": "cac_upn",
         "mapping_source": "Subject's Alternative Name otherName (UPN)",
@@ -134,6 +138,8 @@ def check_profile(raw, p):
         print("WARNING profile: " + w, file=sys.stderr)
     return warn
 
+OTP_ALGORITHMS = ("HmacSHA1", "HmacSHA256", "HmacSHA512")
+
 def load_profile(path, clients_dir=None):
     with open(path) as f:
         raw = json.load(f)
@@ -177,6 +183,8 @@ def load_profile(path, clients_dir=None):
         sys.exit("mfa must be otp | webauthn")
     if p["admin"]["mfa"] not in ("x509", "webauthn", "otp"):
         sys.exit("admin.mfa must be x509 | webauthn | otp")
+    if p["otp_algorithm"] not in OTP_ALGORITHMS:
+        sys.exit("otp_algorithm must be %s" % " | ".join(OTP_ALGORITHMS))
     return p
 
 # --------------------------------------------------------------------------------------------
@@ -232,7 +240,7 @@ def realm_settings(p, *, admin_realm=False, event_types=None, extension=True):
         "revokeRefreshToken": True, "refreshTokenMaxReuse": 0,
         # V-2225xx passwords (N/A when CAC-only but harmless and protects admin break-glass)
         "passwordPolicy": password_policy(p, extension),
-        "otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA256", "otpPolicyDigits": 6,
+        "otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA256" if admin_realm else p["otp_algorithm"], "otpPolicyDigits": 6,
         "otpPolicyPeriod": 30, "otpPolicyLookAheadWindow": 1, "otpPolicyCodeReusable": False,
         "webAuthnPolicyUserVerificationRequirement": "required",
         "webAuthnPolicyAuthenticatorAttachment": "cross-platform",
