@@ -134,6 +134,14 @@ public final class AccountsPolicyTest {
         t("app list: an empty list allows nothing", AccountsPolicy.appDomainAllowed("j@partner.example.org", java.util.List.of()), false);
         t("app list: a null list allows nothing", AccountsPolicy.appDomainAllowed("j@partner.example.org", null), false);
         t("app list: no @ allows nothing", AccountsPolicy.appDomainAllowed("partner.example.org", app), false);
+        // a create: the caller's list as before, or exactly a domain on the target application's own list
+        String callerList = ".mil,example.com";
+        t("create: a .mil address, no application list", AccountsPolicy.createDomainAllowed("j.doe@army.mil", callerList, null), true);
+        t("create: a domain on the target application's list", AccountsPolicy.createDomainAllowed("j.doe@partner.example.org", callerList, app), true);
+        t("create: the same domain into an application with no list", AccountsPolicy.createDomainAllowed("j.doe@partner.example.org", callerList, java.util.List.of()), false);
+        t("create: ... or a null list", AccountsPolicy.createDomainAllowed("j.doe@partner.example.org", callerList, null), false);
+        t("create: a subdomain of a listed domain", AccountsPolicy.createDomainAllowed("j.doe@x.partner.example.org", callerList, app), false);
+        t("create: an application's list never opens a public provider it could not hold", AccountsPolicy.createDomainAllowed("j.doe@gmail.com", callerList, app), false);
         t("app list: at most 50 domains", AccountsPolicy.APP_DOMAINS_MAX == 50, true);
         t("app list: 20 writes per caller per hour", AccountsPolicy.APP_DOMAIN_WRITES_PER_HOUR == 20, true);
         System.out.printf("%n%d/%d passed%n", run - failed, run);

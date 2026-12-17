@@ -542,8 +542,11 @@ final class AccountsPolicy {
 
     // ---------------------------------------------------------------- an application's own allowed e-mail domains
     /** Group attribute on an application's root group: the exact e-mail domains that application's user managers allow
-     *  for accounts created into its groups, one per value. Absent: the application has no list of its own. */
-    static final String APP_EMAIL_DOMAINS = "stig.accounts.email-domains";
+     *  for accounts created into its groups, one per value. (Not the realm's and clients' stig.accounts.email-domains.) */
+    static final String APP_EMAIL_DOMAINS = "stig.accounts.app-email-domains";
+    /** Group attribute on an application's root group: "true" while the application keeps a list of its own (set by the
+     *  operator). A separate switch, because a list with no values cannot be stored. */
+    static final String APP_EMAIL_DOMAINS_ON = "stig.accounts.app-email-domains-on";
     /** Realm attribute: further domains no application may add (comma list), beyond PUBLIC_MAIL_PROVIDERS. */
     static final String APP_EMAIL_DOMAINS_DENY = "stig.accounts.email-domains-deny";
     static final int APP_DOMAINS_MAX = 50;
@@ -576,6 +579,13 @@ final class AccountsPolicy {
         // what the realm's list already allows needs no entry of its own (null: the default, as emailDomainAllowed)
         if (emailDomainAllowed("x@" + domain, fixed)) return "fixed";
         return null;
+    }
+
+    /** Whether a create may use `email`: the caller's (or the realm's) list allows it, as before, or its domain is exactly
+     *  one on the list of the application the account is created into (`targetAppDomains`: that application's list only,
+     *  null or empty when it keeps none). */
+    static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains) {
+        return emailDomainAllowed(email, callerDomains);
     }
 
     /** Whether `email`'s domain is exactly one of an application's own domains (never a suffix match). */

@@ -182,6 +182,24 @@ public final class AdminApiStepUpTest {
         t("reference of 65 characters invalid", AccountsPolicy.reference("a".repeat(65)), "");
         t("disable limit is 20 per hour", AccountsPolicy.DISABLE_PER_HOUR, 20);
 
+        // an application's own allowed e-mail domains
+        List<String> doms = s("stig-accounts", "apps", "app-a", "allowed-domains");
+        List<String> dom = s("stig-accounts", "apps", "app-a", "allowed-domains", "partner.example.org");
+        String rw = "domains-read,domains-write";
+        t("domains: the two operations are a valid list", AdminApiStepUp.operations(rw) != null, true);
+        t("domains: GET the list with domains-read: allowed", AdminApiStepUp.decide(P, null, "domains-read", "GET", doms, null, NOW), Verdict.ALLOW);
+        t("domains: GET the list without domains-read: refused", AdminApiStepUp.decide(P, null, "domains-write", "GET", doms, NOW, NOW), Verdict.REFUSE);
+        t("domains: PUT a domain, fresh: allowed", AdminApiStepUp.decide(P, null, rw, "PUT", dom, NOW, NOW), Verdict.ALLOW);
+        t("domains: DELETE a domain, fresh: allowed", AdminApiStepUp.decide(P, null, rw, "DELETE", dom, NOW, NOW), Verdict.ALLOW);
+        t("domains: PUT a domain, stale: step up", AdminApiStepUp.decide(P, null, rw, "PUT", dom, NOW - 3600, NOW), Verdict.STEP_UP);
+        t("domains: DELETE a domain, stale: step up", AdminApiStepUp.decide(P, null, rw, "DELETE", dom, NOW - 3600, NOW), Verdict.STEP_UP);
+        t("domains: PUT without domains-write: refused", AdminApiStepUp.decide(P, null, "domains-read", "PUT", dom, NOW, NOW), Verdict.REFUSE);
+        t("domains: the write operation is domains-write", AdminApiStepUp.writeOperation("PUT", dom), "domains-write");
+        t("domains: POST a domain: refused", AdminApiStepUp.decide(P, null, rw, "POST", dom, NOW, NOW), Verdict.REFUSE);
+        t("domains: PUT the list itself (no domain): refused", AdminApiStepUp.decide(P, null, rw, "PUT", doms, NOW, NOW), Verdict.REFUSE);
+        t("domains: an empty application: refused", AdminApiStepUp.decide(P, null, rw, "GET", s("stig-accounts", "apps", "", "allowed-domains"), NOW, NOW), Verdict.REFUSE);
+        t("domains: anything beyond the domain: refused", AdminApiStepUp.decide(P, null, rw, "PUT", s("stig-accounts", "apps", "app-a", "allowed-domains", "x.org", "y"), NOW, NOW), Verdict.REFUSE);
+
         System.out.printf("AdminApiStepUpTest: %d/%d passed%n", run - failed, run);
         if (failed > 0) System.exit(1);
     }
