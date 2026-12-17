@@ -550,17 +550,43 @@ final class AccountsPolicy {
     /** Writes to an application's list: per caller, in any 60 minutes. */
     static final int APP_DOMAIN_WRITES_PER_HOUR = 20;
     /** Public mail providers: an address there says nothing about who holds it, so no application may allow one. */
-    static final java.util.Set<String> PUBLIC_MAIL_PROVIDERS = java.util.Set.of();
+    static final java.util.Set<String> PUBLIC_MAIL_PROVIDERS = java.util.Set.of(
+            "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com",
+            "aol.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
+            "mail.com", "zoho.com", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com", "tutanota.com", "tuta.io",
+            "fastmail.com", "hey.com");
+    /** An exact lower-case DNS name: two or more labels of 1-63 characters, at most 253 in all, the last starting with
+     *  a letter (so never an IP literal). No leading or trailing dot, wildcard, address, port or path. */
+    static final Pattern APP_DOMAIN = Pattern.compile(
+            "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$");
 
-    /** Why `domain` cannot go on an application's list, as the refusal's code ("malformed", "public-mail-provider",
+    /** Why `domain` (lower-cased first) cannot go on an application's list, as the refusal's code ("malformed", "public-mail-provider",
      *  "fixed"), or null when it may. `fixed`: the realm's list (the caller list a user manager gets), which already
      *  allows what it covers; `deny`: the realm's extra deny list (comma list, may be null). */
     static String appDomainRefusal(String domain, String fixed, String deny) {
+        if (domain == null) return "malformed";
+        domain = domain.toLowerCase(java.util.Locale.ROOT);     // lower-cased first; the caller stores this form
+        if (!APP_DOMAIN.matcher(domain).matches()) return "malformed";
+        if (PUBLIC_MAIL_PROVIDERS.contains(domain)) return "public-mail-provider";
+        if (deny != null) {
+            for (String e : deny.split(",")) {
+                if (domain.equals(e.trim().toLowerCase(java.util.Locale.ROOT))) return "public-mail-provider";
+            }
+        }
+        // what the realm's list already allows needs no entry of its own (null: the default, as emailDomainAllowed)
+        if (emailDomainAllowed("x@" + domain, fixed)) return "fixed";
         return null;
     }
 
     /** Whether `email`'s domain is exactly one of an application's own domains (never a suffix match). */
     static boolean appDomainAllowed(String email, java.util.Collection<String> appDomains) {
+        if (email == null || appDomains == null) return false;
+        int at = email.lastIndexOf('@');
+        if (at < 0) return false;
+        String d = email.substring(at + 1).toLowerCase(java.util.Locale.ROOT);
+        for (String x : appDomains) {
+            if (x != null && d.equals(x.trim().toLowerCase(java.util.Locale.ROOT))) return true;
+        }
         return false;
     }
 }

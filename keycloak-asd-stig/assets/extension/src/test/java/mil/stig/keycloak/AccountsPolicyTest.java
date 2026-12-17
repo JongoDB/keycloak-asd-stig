@@ -106,7 +106,8 @@ public final class AccountsPolicyTest {
         // an application's own allowed e-mail domains
         String fixed = ".mil,example.com", none = null;
         t("app domain: an exact domain may be added", AccountsPolicy.appDomainRefusal("partner.example.org", fixed, none) == null, true);
-        t("app domain: upper case is malformed (callers send it lower-cased)", "malformed".equals(AccountsPolicy.appDomainRefusal("Partner.Example.org", fixed, none)), true);
+        t("app domain: upper case is lower-cased first and accepted", AccountsPolicy.appDomainRefusal("Partner.Example.org", fixed, none) == null, true);
+        t("app domain: a public provider in capitals is still refused", "public-mail-provider".equals(AccountsPolicy.appDomainRefusal("GMAIL.COM", fixed, none)), true);
         t("app domain: a leading dot (a suffix) is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal(".example.org", fixed, none)), true);
         t("app domain: a wildcard is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("*.example.org", fixed, none)), true);
         t("app domain: an address is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("j@example.org", fixed, none)), true);

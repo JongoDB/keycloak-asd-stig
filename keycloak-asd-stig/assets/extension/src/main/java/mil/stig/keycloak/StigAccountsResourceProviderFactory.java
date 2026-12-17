@@ -70,7 +70,7 @@ import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
  * The PORTAL operations - for an application page's onboarding client only (a token of a client carrying the admin-API
  * profile account-onboarding whose stig.admin-api.operations lists the operation; any other token: 403), each a write
  * needing an authentication no older than the client's max-auth-age (else 401 + the RFC 9470 challenge), each limited
- * to 20 per caller in any 60 minutes (429), each answered without any identifier beyond the account's id and username:
+ * to AccountsPolicy.PORTAL_OPS_PER_HOUR (100) per caller and operation in any 60 minutes (429), each answered without any identifier beyond the account's id and username:
  *   POST /users/{id}/reset-otp       remove the account's OTP authenticators, require CONFIGURE_TOTP at the next sign-in.
  *                                    200 {"removed": n}. Only for an account that signs in with a password (409).
  *   POST /users/{id}/reset-password  e-mail the account's address ON RECORD a link to set a new password (UPDATE_PASSWORD;
