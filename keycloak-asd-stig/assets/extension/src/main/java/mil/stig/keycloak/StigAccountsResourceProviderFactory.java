@@ -70,7 +70,7 @@ import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
  * The PORTAL operations - for an application page's onboarding client only (a token of a client carrying the admin-API
  * profile account-onboarding whose stig.admin-api.operations lists the operation; any other token: 403), each a write
  * needing an authentication no older than the client's max-auth-age (else 401 + the RFC 9470 challenge), each limited
- * to 20 per caller in any 60 minutes (429), each answered without any identifier beyond the account's id and username:
+ * to AccountsPolicy.PORTAL_OPS_PER_HOUR (100) per caller and operation in any 60 minutes (429), each answered without any identifier beyond the account's id and username:
  *   POST /users/{id}/reset-otp       remove the account's OTP authenticators, require CONFIGURE_TOTP at the next sign-in.
  *                                    200 {"removed": n}. Only for an account that signs in with a password (409).
  *   POST /users/{id}/reset-password  e-mail the account's address ON RECORD a link to set a new password (UPDATE_PASSWORD;
@@ -410,8 +410,9 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
                 return err(Response.Status.FORBIDDEN, "this address cannot sign in through the identity provider");
             }
             String domains = emailDomains();
-            if (!AccountsPolicy.emailDomainAllowed(email, domains)) {
-                refused("create", "e-mail domain of " + email + " not in " + domains);
+            // the caller's (or the realm's) list as before, or exactly a domain on the target application's own list
+            if (!AccountsPolicy.createDomainAllowed(email, domains, appDomainsOf(topOf(groupPath)), realm.getAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_DENY))) {
+                refused("create", "e-mail domain of " + email + " not in " + domains + " nor on " + topOf(groupPath) + "'s own list");
                 return err(Response.Status.FORBIDDEN, "e-mail domain not allowed for this caller");
             }
             int lifespan = AccountsPolicy.lifespan(lifespanB);
@@ -1098,6 +1099,136 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             LOG.infof("STIG-ACCOUNTS status realm=%s caller=%s accounts=%d refused=%d", realm.getName(), caller(), out.size(), no.size());
             return ok(Map.of("accounts", out, "refused", no));
+        }
+
+        // ---------------------------------------------------------------- an application's own allowed e-mail domains
+        //   GET    apps/{app}/allowed-domains            {app, fixed, domains, max, changed}       (domains-read)
+        //   PUT    apps/{app}/allowed-domains/{domain}   201 {domain, added: true} | 200 {domain, added: false}
+        //   DELETE apps/{app}/allowed-domains/{domain}   200 {domain, removed: true|false}: never refused for what the domain is
+        // Only for members of /roles/{app}-user-manager, through an onboarding client listing the operation. A refusal is
+        // {"error": <code>, "detail": <sentence>}: (PUT) 400 malformed | public-mail-provider, 409 fixed | full; 403, 404, 429 rate.
+        // A create re-checks each entry against today's rules (createDomainAllowed), so the realm's deny list revokes at once.
+
+        private static Response refusal(Response.Status st, String code, String detail) {
+            return Response.status(st).entity(Map.of("error", code, "detail", detail)).type(MediaType.APPLICATION_JSON).build();
+        }
+
+        /** The application's root group, or null for a malformed, reserved or unknown name. */
+        private GroupModel appRoot(String app) {
+            if (app == null || !AdminApiStepUp.APP.matcher(app).matches() || app.equals(AccountsPolicy.ROLES_TREE)
+                    || app.equals(AccountsPolicy.OPERATORS_TREE)) return null;
+            GroupModel g = KeycloakModelUtils.findGroupByPath(session, realm, "/" + app);
+            return g != null && g.getParentId() == null ? g : null;
+        }
+
+        /** The application's own list while it keeps one (its switch on), else null: a create then uses the caller's list. */
+        private List<String> appDomainsOf(String app) {
+            GroupModel root = appRoot(app);
+            if (root == null || !"true".equals(root.getFirstAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_ON))) return null;
+            return root.getAttributeStream(AccountsPolicy.APP_EMAIL_DOMAINS).sorted().toList();
+        }
+
+        /** The caller is one of the application's own user managers (re-checked at every call). */
+        private boolean managesApp(String app) {
+            UserModel u = auth.adminAuth().getUser();
+            GroupModel g = KeycloakModelUtils.findGroupByPath(session, realm,
+                    "/" + AccountsPolicy.ROLES_TREE + "/" + app + AccountsPolicy.APP_MANAGER_SUFFIX);
+            return u != null && g != null && u.isMemberOf(g);
+        }
+
+        /** The checks every domains call makes, in order; the refusal, or null. Sets `domainsRoot`. */
+        private Response domainsGate(String op, String app, boolean write) {
+            Response g = gate(op, write);
+            if (g != null) return g;
+            if (opsApps != null) { refused(op, "an account operator, not a user manager"); return refusal(Response.Status.FORBIDDEN, "forbidden", "Only this application's user managers can see or change its allowed domains."); }
+            GroupModel root = appRoot(app);
+            if (root == null) { refused(op, "no application " + app); return refusal(Response.Status.NOT_FOUND, "not-found", "There is no such application."); }
+            if (!managesApp(app)) { refused(op, "not a member of /" + AccountsPolicy.ROLES_TREE + "/" + app + AccountsPolicy.APP_MANAGER_SUFFIX); return refusal(Response.Status.FORBIDDEN, "forbidden", "Only this application's user managers can see or change its allowed domains."); }
+            if (!"true".equals(root.getFirstAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_ON))) {
+                refused(op, app + " keeps no list of its own");
+                return refusal(Response.Status.NOT_FOUND, "not-found", "This application does not keep its own list of allowed domains.");
+            }
+            domainsRoot = root;
+            return null;
+        }
+        private GroupModel domainsRoot;
+
+        /** The realm's (or the caller's) list as entries, the "fixed" half of the answer. */
+        private List<String> fixedEntries() {
+            List<String> out = new ArrayList<>();
+            for (String e : emailDomains().split(",")) { String x = e.trim().toLowerCase(java.util.Locale.ROOT); if (!x.isEmpty()) out.add(x); }
+            return out;
+        }
+
+        @GET @Path("apps/{app}/allowed-domains")
+        public Response appDomains(@PathParam("app") String app) {
+            Response r = domainsGate("domains-read", app, false);
+            if (r != null) return r;
+            if (!underRate("domains-read", AccountsPolicy.APP_DOMAIN_READS_PER_MINUTE, 60)) {
+                refused("domains-read", "more than " + AccountsPolicy.APP_DOMAIN_READS_PER_MINUTE + " in a minute");
+                return refusal(Response.Status.TOO_MANY_REQUESTS, "rate", "Too many requests: wait a minute and try again.");
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("app", app);
+            out.put("fixed", fixedEntries());
+            out.put("domains", domainsRoot.getAttributeStream(AccountsPolicy.APP_EMAIL_DOMAINS).sorted().toList());
+            out.put("max", AccountsPolicy.APP_DOMAINS_MAX);
+            String ch = domainsRoot.getFirstAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_CHANGED);
+            int sp = ch == null ? -1 : ch.indexOf(' ');
+            out.put("changed", sp < 0 ? null : Map.of("at", ch.substring(0, sp), "by", ch.substring(sp + 1)));
+            return ok(out);
+        }
+
+        @PUT @Path("apps/{app}/allowed-domains/{domain}")
+        public Response addAppDomain(@PathParam("app") String app, @PathParam("domain") String domainP, @QueryParam("reference") String refQ) {
+            return changeAppDomain(app, domainP, refQ, true);
+        }
+
+        @DELETE @Path("apps/{app}/allowed-domains/{domain}")
+        public Response removeAppDomain(@PathParam("app") String app, @PathParam("domain") String domainP, @QueryParam("reference") String refQ) {
+            return changeAppDomain(app, domainP, refQ, false);
+        }
+
+        private Response changeAppDomain(String app, String domainP, String refQ, boolean add) {
+            String op = add ? "domain-add" : "domain-remove";
+            Response r = domainsGate("domains-write", app, true);
+            if (r != null) return r;
+            String ref = AccountsPolicy.reference(refQ);
+            if ("".equals(ref)) return refusal(Response.Status.BAD_REQUEST, "malformed", "reference must be 1-64 of A-Z a-z 0-9 . _ : -");
+            String domain = domainP == null ? null : domainP.toLowerCase(java.util.Locale.ROOT);
+            // the rules for a new entry apply to PUT only: DELETE removes what is there, whatever its standing now, so an
+            // entry the realm has since denied (or now covers) can always be taken off
+            String why = add ? AccountsPolicy.appDomainRefusal(domain, emailDomains(), realm.getAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_DENY)) : null;
+            List<String> have = new ArrayList<>(domainsRoot.getAttributeStream(AccountsPolicy.APP_EMAIL_DOMAINS).toList());
+            if ("malformed".equals(why)) { refused(op, "malformed domain"); return refusal(Response.Status.BAD_REQUEST, why, "Enter one exact domain, such as example.org: no @, no wildcard, no leading dot."); }
+            if ("public-mail-provider".equals(why)) { refused(op, domain + " is a public mail provider"); return refusal(Response.Status.BAD_REQUEST, why, domain + " is a public mail service, so an address there says nothing about who holds it."); }
+            if ("fixed".equals(why)) { refused(op, domain + " is covered by the realm's list"); return refusal(Response.Status.CONFLICT, why, domain + " is already allowed for every application, and that cannot be changed here."); }
+            if (add && have.contains(domain)) return Response.ok(Map.of("domain", domain, "added", false)).type(MediaType.APPLICATION_JSON).build();
+            if (!add && !have.contains(domain)) return ok(Map.of("domain", domain, "removed", false));
+            if (add && have.size() >= AccountsPolicy.APP_DOMAINS_MAX) {
+                refused(op, app + "'s list is full");
+                return refusal(Response.Status.CONFLICT, "full", "This application already allows " + AccountsPolicy.APP_DOMAINS_MAX + " domains: remove one first.");
+            }
+            if (!underRate("domains-write", AccountsPolicy.APP_DOMAIN_WRITES_PER_HOUR)) {
+                refused(op, "more than " + AccountsPolicy.APP_DOMAIN_WRITES_PER_HOUR + " in an hour");
+                return refusal(Response.Status.TOO_MANY_REQUESTS, "rate", "Too many changes this hour: try again later.");
+            }
+            if (add) have.add(domain); else have.remove(domain);
+            java.util.Collections.sort(have);
+            if (have.isEmpty()) domainsRoot.removeAttribute(AccountsPolicy.APP_EMAIL_DOMAINS);
+            else domainsRoot.setAttribute(AccountsPolicy.APP_EMAIL_DOMAINS, have);
+            domainsRoot.setSingleAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_CHANGED,
+                    java.time.Instant.ofEpochMilli(Time.currentTimeMillis()).toString() + " " + caller());
+            Map<String, Object> rep = new LinkedHashMap<>();
+            rep.put("stig", add ? "domain add" : "domain remove");
+            rep.put("app", app);
+            rep.put("domain", domain);
+            if (ref != null) rep.put("reference", ref);
+            adminEvent.operation(add ? OperationType.CREATE : OperationType.DELETE).resource(ResourceType.GROUP)
+                    .resourcePath("stig-accounts", "apps", app, "allowed-domains", domain).representation(rep).success();
+            LOG.infof("STIG-ACCOUNTS %s realm=%s caller=%s app=%s domain=%s%s", op, realm.getName(), caller(), app, domain, refSuffix(ref));
+            return add ? Response.status(Response.Status.CREATED).entity(Map.of("domain", domain, "added", true)).type(MediaType.APPLICATION_JSON).build()
+                       : ok(Map.of("domain", domain, "removed", true));
         }
 
         // Nothing else: every other method or path is refused, not merely absent.

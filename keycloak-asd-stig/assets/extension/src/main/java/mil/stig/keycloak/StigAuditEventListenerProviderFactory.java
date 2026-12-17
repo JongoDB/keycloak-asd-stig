@@ -42,6 +42,8 @@ public class StigAuditEventListenerProviderFactory implements EventListenerProvi
     static final Logger LOG = Logger.getLogger("mil.stig.audit");
     static final String LAST = "stig_last_login";
     static final String PREVIOUS = "stig_previous_login";
+    /** Admin events stig-accounts records for an application's allowed e-mail domains (resource type GROUP). */
+    static final String APP_DOMAINS_PATH = "stig-accounts/apps/";
 
     private List<String> notifyEmails = List.of();
     private KeycloakSessionFactory factory;
@@ -112,6 +114,11 @@ public class StigAuditEventListenerProviderFactory implements EventListenerProvi
 
         @Override
         public void onEvent(AdminEvent event, boolean includeRepresentation) {
+            String path = event.getResourcePath();
+            if (event.getResourceType() == ResourceType.GROUP && path != null && path.startsWith(APP_DOMAINS_PATH)) {
+                appDomainEvent(event, path);
+                return;
+            }
             if (event.getResourceType() != ResourceType.USER) return;
             OperationType op = event.getOperationType();
             String rep = event.getRepresentation();
@@ -129,16 +136,36 @@ public class StigAuditEventListenerProviderFactory implements EventListenerProvi
                     Instant.ofEpochMilli(event.getTime()));
             LOG.warn(msg);
 
-            if (!notifyEmails.isEmpty()) {
-                RealmModel realm = session.realms().getRealm(event.getRealmId());
-                if (realm == null || realm.getSmtpConfig() == null || realm.getSmtpConfig().isEmpty()) return;
-                EmailSenderProvider sender = session.getProvider(EmailSenderProvider.class);
-                for (String to : notifyEmails) {
-                    try {
-                        sender.send(realm.getSmtpConfig(), to, "[STIG] Account " + action + " in realm " + realm.getName(), msg, null);
-                    } catch (EmailException e) {
-                        LOG.errorf("STIG-ACCOUNT-EVENT notification to %s failed: %s", to, e.getMessage());
-                    }
+            RealmModel realm = session.realms().getRealm(event.getRealmId());
+            if (realm != null) notify(realm, "[STIG] Account " + action + " in realm " + realm.getName(), msg, "STIG-ACCOUNT-EVENT");
+        }
+
+        /** An application's allowed e-mail domain added (CREATE) or removed (DELETE) through stig-accounts: an identity-
+         *  vetting change, so it is logged for the SIEM and mailed to the same addresses as account events. */
+        private void appDomainEvent(AdminEvent event, String path) {
+            String[] p = path.split("/");          // stig-accounts/apps/{app}/allowed-domains/{domain}
+            if (p.length != 5) return;
+            String action = event.getOperationType() == OperationType.CREATE ? "ADDED"
+                    : event.getOperationType() == OperationType.DELETE ? "REMOVED" : "CHANGED";
+            RealmModel realm = session.realms().getRealm(event.getRealmId());
+            String actorId = event.getAuthDetails() != null ? event.getAuthDetails().getUserId() : null;
+            org.keycloak.models.UserModel actor = realm == null || actorId == null ? null : session.users().getUserById(realm, actorId);
+            String msg = String.format("STIG-APP-DOMAIN-EVENT action=%s app=%s domain=%s realm=%s by=%s actorUserId=%s actorIp=%s time=%s",
+                    action, p[2], p[4], realm == null ? event.getRealmId() : realm.getName(), actor == null ? "unknown" : actor.getUsername(),
+                    actorId == null ? "unknown" : actorId, event.getAuthDetails() != null ? event.getAuthDetails().getIpAddress() : "unknown",
+                    Instant.ofEpochMilli(event.getTime()));
+            LOG.warn(msg);
+            if (realm != null) notify(realm, "[STIG] Allowed e-mail domain " + action + " for " + p[2] + ": " + p[4], msg, "STIG-APP-DOMAIN-EVENT");
+        }
+
+        private void notify(RealmModel realm, String subject, String msg, String tag) {
+            if (notifyEmails.isEmpty() || realm.getSmtpConfig() == null || realm.getSmtpConfig().isEmpty()) return;
+            EmailSenderProvider sender = session.getProvider(EmailSenderProvider.class);
+            for (String to : notifyEmails) {
+                try {
+                    sender.send(realm.getSmtpConfig(), to, subject, msg, null);
+                } catch (EmailException e) {
+                    LOG.errorf("%s notification to %s failed: %s", tag, to, e.getMessage());
                 }
             }
         }

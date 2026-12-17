@@ -539,4 +539,80 @@ final class AccountsPolicy {
         if (requested == null) return DEFAULT_LIFESPAN;
         return requested >= 300 && requested <= MAX_LIFESPAN ? requested : -1;
     }
+
+    // ---------------------------------------------------------------- an application's own allowed e-mail domains
+    /** Group attribute on an application's root group: the exact e-mail domains that application's user managers allow
+     *  for accounts created into its groups, one per value. (Not the realm's and clients' stig.accounts.email-domains.) */
+    static final String APP_EMAIL_DOMAINS = "stig.accounts.app-email-domains";
+    /** Group attribute on an application's root group: "true" while the application keeps a list of its own (set by the
+     *  operator). A separate switch, because a list with no values cannot be stored. */
+    static final String APP_EMAIL_DOMAINS_ON = "stig.accounts.app-email-domains-on";
+    /** Realm attribute: further domains no application may add (comma list), beyond PUBLIC_MAIL_PROVIDERS. */
+    static final String APP_EMAIL_DOMAINS_DENY = "stig.accounts.email-domains-deny";
+    static final int APP_DOMAINS_MAX = 50;
+    /** Group attribute on an application's root group: the last change to its list, "<ISO-8601 time> <username>". */
+    static final String APP_EMAIL_DOMAINS_CHANGED = "stig.accounts.app-email-domains-changed";
+    /** An application's own user managers: the members of /roles/<app> + this suffix. */
+    static final String APP_MANAGER_SUFFIX = "-user-manager";
+    /** Reads of an application's list: per caller, in any 60 seconds. */
+    static final int APP_DOMAIN_READS_PER_MINUTE = 60;
+    /** Writes to an application's list: per caller, in any 60 minutes. */
+    static final int APP_DOMAIN_WRITES_PER_HOUR = 20;
+    /** Public mail providers: an address there says nothing about who holds it, so no application may allow one. */
+    static final java.util.Set<String> PUBLIC_MAIL_PROVIDERS = java.util.Set.of(
+            "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com",
+            "aol.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
+            "mail.com", "zoho.com", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com", "tutanota.com", "tuta.io",
+            "fastmail.com", "hey.com");
+    /** An exact lower-case DNS name: two or more labels of 1-63 characters, at most 253 in all, the last starting with
+     *  a letter (so never an IP literal). No leading or trailing dot, wildcard, address, port or path. */
+    static final Pattern APP_DOMAIN = Pattern.compile(
+            "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$");
+
+    /** Why `domain` (lower-cased first) cannot go on an application's list, as the refusal's code ("malformed", "public-mail-provider",
+     *  "fixed"), or null when it may. `fixed`: the realm's list (the caller list a user manager gets), which already
+     *  allows what it covers; `deny`: the realm's extra deny list (comma list, may be null). */
+    static String appDomainRefusal(String domain, String fixed, String deny) {
+        if (domain == null) return "malformed";
+        domain = domain.toLowerCase(java.util.Locale.ROOT);     // lower-cased first; the caller stores this form
+        if (!APP_DOMAIN.matcher(domain).matches()) return "malformed";
+        if (PUBLIC_MAIL_PROVIDERS.contains(domain)) return "public-mail-provider";
+        if (deny != null) {
+            for (String e : deny.split(",")) {
+                if (domain.equals(e.trim().toLowerCase(java.util.Locale.ROOT))) return "public-mail-provider";
+            }
+        }
+        // what the realm's list already allows needs no entry of its own (null: the default, as emailDomainAllowed)
+        if (emailDomainAllowed("x@" + domain, fixed)) return "fixed";
+        return null;
+    }
+
+    /** Whether a create may use `email`: the caller's (or the realm's) list allows it, as before, or its domain is exactly
+     *  one on the list of the application the account is created into (`targetAppDomains`: that application's list only,
+     *  null or empty when it keeps none). */
+    static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains) {
+        return createDomainAllowed(email, callerDomains, targetAppDomains, null);
+    }
+
+    /** The same, with the realm's deny list (comma list, may be null): an application's entry counts only while it would
+     *  still be accepted today, so denying a domain at the realm stops creates at it at once, in every application. */
+    static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains, String deny) {
+        if (emailDomainAllowed(email, callerDomains)) return true;
+        if (email == null || email.indexOf('@') < 0) return false;
+        // the same rule as when the entry was added, applied again now ("fixed" is allowed above, by the caller's list)
+        String d = email.substring(email.lastIndexOf('@') + 1).toLowerCase(java.util.Locale.ROOT);
+        return appDomainRefusal(d, callerDomains, deny) == null && appDomainAllowed(email, targetAppDomains);
+    }
+
+    /** Whether `email`'s domain is exactly one of an application's own domains (never a suffix match). */
+    static boolean appDomainAllowed(String email, java.util.Collection<String> appDomains) {
+        if (email == null || appDomains == null) return false;
+        int at = email.lastIndexOf('@');
+        if (at < 0) return false;
+        String d = email.substring(at + 1).toLowerCase(java.util.Locale.ROOT);
+        for (String x : appDomains) {
+            if (x != null && d.equals(x.trim().toLowerCase(java.util.Locale.ROOT))) return true;
+        }
+        return false;
+    }
 }
