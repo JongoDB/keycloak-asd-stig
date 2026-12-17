@@ -597,7 +597,11 @@ final class AccountsPolicy {
     /** The same, with the realm's deny list (comma list, may be null): an application's entry counts only while it would
      *  still be accepted today, so denying a domain at the realm stops creates at it at once, in every application. */
     static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains, String deny) {
-        return emailDomainAllowed(email, callerDomains) || appDomainAllowed(email, targetAppDomains);
+        if (emailDomainAllowed(email, callerDomains)) return true;
+        if (email == null || email.indexOf('@') < 0) return false;
+        // the same rule as when the entry was added, applied again now ("fixed" is allowed above, by the caller's list)
+        String d = email.substring(email.lastIndexOf('@') + 1).toLowerCase(java.util.Locale.ROOT);
+        return appDomainRefusal(d, callerDomains, deny) == null && appDomainAllowed(email, targetAppDomains);
     }
 
     /** Whether `email`'s domain is exactly one of an application's own domains (never a suffix match). */

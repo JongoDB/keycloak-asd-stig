@@ -1104,9 +1104,10 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         // ---------------------------------------------------------------- an application's own allowed e-mail domains
         //   GET    apps/{app}/allowed-domains            {app, fixed, domains, max, changed}       (domains-read)
         //   PUT    apps/{app}/allowed-domains/{domain}   201 {domain, added: true} | 200 {domain, added: false}
-        //   DELETE apps/{app}/allowed-domains/{domain}   200 {domain, removed: true|false}         (domains-write, step-up)
+        //   DELETE apps/{app}/allowed-domains/{domain}   200 {domain, removed: true|false}: never refused for what the domain is
         // Only for members of /roles/{app}-user-manager, through an onboarding client listing the operation. A refusal is
-        // {"error": <code>, "detail": <sentence>}: 400 malformed | public-mail-provider, 409 fixed | full, 403, 404, 429 rate.
+        // {"error": <code>, "detail": <sentence>}: (PUT) 400 malformed | public-mail-provider, 409 fixed | full; 403, 404, 429 rate.
+        // A create re-checks each entry against today's rules (createDomainAllowed), so the realm's deny list revokes at once.
 
         private static Response refusal(Response.Status st, String code, String detail) {
             return Response.status(st).entity(Map.of("error", code, "detail", detail)).type(MediaType.APPLICATION_JSON).build();
@@ -1195,7 +1196,9 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             String ref = AccountsPolicy.reference(refQ);
             if ("".equals(ref)) return refusal(Response.Status.BAD_REQUEST, "malformed", "reference must be 1-64 of A-Z a-z 0-9 . _ : -");
             String domain = domainP == null ? null : domainP.toLowerCase(java.util.Locale.ROOT);
-            String why = AccountsPolicy.appDomainRefusal(domain, emailDomains(), realm.getAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_DENY));
+            // the rules for a new entry apply to PUT only: DELETE removes what is there, whatever its standing now, so an
+            // entry the realm has since denied (or now covers) can always be taken off
+            String why = add ? AccountsPolicy.appDomainRefusal(domain, emailDomains(), realm.getAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_DENY)) : null;
             List<String> have = new ArrayList<>(domainsRoot.getAttributeStream(AccountsPolicy.APP_EMAIL_DOMAINS).toList());
             if ("malformed".equals(why)) { refused(op, "malformed domain"); return refusal(Response.Status.BAD_REQUEST, why, "Enter one exact domain, such as example.org: no @, no wildcard, no leading dot."); }
             if ("public-mail-provider".equals(why)) { refused(op, domain + " is a public mail provider"); return refusal(Response.Status.BAD_REQUEST, why, domain + " is a public mail service, so an address there says nothing about who holds it."); }
