@@ -539,4 +539,28 @@ final class AccountsPolicy {
         if (requested == null) return DEFAULT_LIFESPAN;
         return requested >= 300 && requested <= MAX_LIFESPAN ? requested : -1;
     }
+
+    // ---------------------------------------------------------------- an application's own allowed e-mail domains
+    /** Group attribute on an application's root group: the exact e-mail domains that application's user managers allow
+     *  for accounts created into its groups, one per value. Absent: the application has no list of its own. */
+    static final String APP_EMAIL_DOMAINS = "stig.accounts.email-domains";
+    /** Realm attribute: further domains no application may add (comma list), beyond PUBLIC_MAIL_PROVIDERS. */
+    static final String APP_EMAIL_DOMAINS_DENY = "stig.accounts.email-domains-deny";
+    static final int APP_DOMAINS_MAX = 50;
+    /** Writes to an application's list: per caller, in any 60 minutes. */
+    static final int APP_DOMAIN_WRITES_PER_HOUR = 20;
+    /** Public mail providers: an address there says nothing about who holds it, so no application may allow one. */
+    static final java.util.Set<String> PUBLIC_MAIL_PROVIDERS = java.util.Set.of();
+
+    /** Why `domain` cannot go on an application's list, as the refusal's code ("malformed", "public-mail-provider",
+     *  "fixed"), or null when it may. `fixed`: the realm's list (the caller list a user manager gets), which already
+     *  allows what it covers; `deny`: the realm's extra deny list (comma list, may be null). */
+    static String appDomainRefusal(String domain, String fixed, String deny) {
+        return null;
+    }
+
+    /** Whether `email`'s domain is exactly one of an application's own domains (never a suffix match). */
+    static boolean appDomainAllowed(String email, java.util.Collection<String> appDomains) {
+        return false;
+    }
 }

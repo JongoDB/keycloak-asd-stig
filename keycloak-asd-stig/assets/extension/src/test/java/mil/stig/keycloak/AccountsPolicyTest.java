@@ -103,6 +103,38 @@ public final class AccountsPolicyTest {
         t("reference with nine digits in a row kept", "REQ-123456789".equals(AccountsPolicy.reference("REQ-123456789")), true);
         t("portal writes: 100 per caller and operation per hour (sized for a class)", AccountsPolicy.PORTAL_OPS_PER_HOUR == 100, true);
         t("status: 60 calls per caller per minute", AccountsPolicy.STATUS_PER_MINUTE == 60, true);
+        // an application's own allowed e-mail domains
+        String fixed = ".mil,example.com", none = null;
+        t("app domain: an exact domain may be added", AccountsPolicy.appDomainRefusal("partner.example.org", fixed, none) == null, true);
+        t("app domain: upper case is malformed (callers send it lower-cased)", "malformed".equals(AccountsPolicy.appDomainRefusal("Partner.Example.org", fixed, none)), true);
+        t("app domain: a leading dot (a suffix) is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal(".example.org", fixed, none)), true);
+        t("app domain: a wildcard is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("*.example.org", fixed, none)), true);
+        t("app domain: an address is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("j@example.org", fixed, none)), true);
+        t("app domain: a single label is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("localhost", fixed, none)), true);
+        t("app domain: an IP literal is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("10.0.0.1", fixed, none)), true);
+        t("app domain: a trailing dot is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("example.org.", fixed, none)), true);
+        t("app domain: a port or path is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("example.org:443", fixed, none)), true);
+        t("app domain: a label over 63 is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("a".repeat(64) + ".org", fixed, none)), true);
+        t("app domain: over 253 is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal(("a".repeat(60) + ".").repeat(5) + "org", fixed, none)), true);
+        t("app domain: null or blank is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal(" ", fixed, none)) && "malformed".equals(AccountsPolicy.appDomainRefusal(null, fixed, none)), true);
+        t("app domain: gmail.com is a public mail provider", "public-mail-provider".equals(AccountsPolicy.appDomainRefusal("gmail.com", fixed, none)), true);
+        t("app domain: outlook.com is a public mail provider", "public-mail-provider".equals(AccountsPolicy.appDomainRefusal("outlook.com", fixed, none)), true);
+        t("app domain: proton.me is a public mail provider", "public-mail-provider".equals(AccountsPolicy.appDomainRefusal("proton.me", fixed, none)), true);
+        t("app domain: the realm's deny list refuses too", "public-mail-provider".equals(AccountsPolicy.appDomainRefusal("mail.example.net", fixed, "other.example, mail.example.net")), true);
+        t("app domain: a domain the fixed list's suffix covers", "fixed".equals(AccountsPolicy.appDomainRefusal("army.mil", fixed, none)), true);
+        t("app domain: a domain the fixed list names exactly", "fixed".equals(AccountsPolicy.appDomainRefusal("example.com", fixed, none)), true);
+        t("app domain: a subdomain of an exact fixed entry is not covered", AccountsPolicy.appDomainRefusal("sub.example.com", fixed, none) == null, true);
+        t("app domain: an unset fixed list means the default (.mil)", "fixed".equals(AccountsPolicy.appDomainRefusal("navy.mil", null, none)), true);
+        java.util.List<String> app = java.util.List.of("partner.example.org");
+        t("app list: its exact domain is allowed", AccountsPolicy.appDomainAllowed("j.doe@partner.example.org", app), true);
+        t("app list: case-insensitive on the address", AccountsPolicy.appDomainAllowed("J.Doe@Partner.Example.ORG", app), true);
+        t("app list: a subdomain is not", AccountsPolicy.appDomainAllowed("j@x.partner.example.org", app), false);
+        t("app list: a look-alike is not", AccountsPolicy.appDomainAllowed("j@evilpartner.example.org", app), false);
+        t("app list: an empty list allows nothing", AccountsPolicy.appDomainAllowed("j@partner.example.org", java.util.List.of()), false);
+        t("app list: a null list allows nothing", AccountsPolicy.appDomainAllowed("j@partner.example.org", null), false);
+        t("app list: no @ allows nothing", AccountsPolicy.appDomainAllowed("partner.example.org", app), false);
+        t("app list: at most 50 domains", AccountsPolicy.APP_DOMAINS_MAX == 50, true);
+        t("app list: 20 writes per caller per hour", AccountsPolicy.APP_DOMAIN_WRITES_PER_HOUR == 20, true);
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }
