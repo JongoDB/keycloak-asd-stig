@@ -150,7 +150,7 @@ public final class AdminApiStepUpTest {
         t("fresh: at the max age", AdminApiStepUp.fresh(NOW - 300, 300, NOW), true);
         t("fresh: one second past", AdminApiStepUp.fresh(NOW - 301, 300, NOW), false);
         t("fresh: a malformed max age is never fresh", AdminApiStepUp.fresh(NOW, -1, NOW), false);
-        t("capability marker is 3 (the portal operations)", AdminAllowlistGateAuthenticatorFactory.ADMIN_API_PROFILE_VERSION, "3");
+        t("capability marker is 4 (the application-domain operations)", AdminAllowlistGateAuthenticatorFactory.ADMIN_API_PROFILE_VERSION, "4");
 
         // path parsing
         t("afterRealm: a realm's sub-path", AdminApiStepUp.afterRealm(s("admin", "realms", "r1", "users", U)), s("users", U));
