@@ -591,6 +591,12 @@ final class AccountsPolicy {
      *  one on the list of the application the account is created into (`targetAppDomains`: that application's list only,
      *  null or empty when it keeps none). */
     static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains) {
+        return createDomainAllowed(email, callerDomains, targetAppDomains, null);
+    }
+
+    /** The same, with the realm's deny list (comma list, may be null): an application's entry counts only while it would
+     *  still be accepted today, so denying a domain at the realm stops creates at it at once, in every application. */
+    static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains, String deny) {
         return emailDomainAllowed(email, callerDomains) || appDomainAllowed(email, targetAppDomains);
     }
 

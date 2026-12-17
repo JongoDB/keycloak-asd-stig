@@ -142,6 +142,8 @@ public final class AccountsPolicyTest {
         t("create: ... or a null list", AccountsPolicy.createDomainAllowed("j.doe@partner.example.org", callerList, null), false);
         t("create: a subdomain of a listed domain", AccountsPolicy.createDomainAllowed("j.doe@x.partner.example.org", callerList, app), false);
         t("create: an application's list never opens a public provider it could not hold", AccountsPolicy.createDomainAllowed("j.doe@gmail.com", callerList, app), false);
+        t("create: an entry the realm has since denied opens no create", AccountsPolicy.createDomainAllowed("j.doe@partner.example.org", callerList, app, "partner.example.org"), false);
+        t("create: a public provider stored by hand opens no create", AccountsPolicy.createDomainAllowed("j.doe@gmail.com", callerList, java.util.List.of("gmail.com"), null), false);
         t("app list: at most 50 domains", AccountsPolicy.APP_DOMAINS_MAX == 50, true);
         t("app list: 20 writes per caller per hour", AccountsPolicy.APP_DOMAIN_WRITES_PER_HOUR == 20, true);
         System.out.printf("%n%d/%d passed%n", run - failed, run);

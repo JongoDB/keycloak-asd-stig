@@ -411,7 +411,7 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             }
             String domains = emailDomains();
             // the caller's (or the realm's) list as before, or exactly a domain on the target application's own list
-            if (!AccountsPolicy.createDomainAllowed(email, domains, appDomainsOf(topOf(groupPath)))) {
+            if (!AccountsPolicy.createDomainAllowed(email, domains, appDomainsOf(topOf(groupPath)), realm.getAttribute(AccountsPolicy.APP_EMAIL_DOMAINS_DENY))) {
                 refused("create", "e-mail domain of " + email + " not in " + domains + " nor on " + topOf(groupPath) + "'s own list");
                 return err(Response.Status.FORBIDDEN, "e-mail domain not allowed for this caller");
             }
