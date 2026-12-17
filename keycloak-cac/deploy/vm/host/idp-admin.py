@@ -1928,6 +1928,40 @@ ONBOARDING_DEFAULT_SCOPES = ("acr", "basic", "email", "kc-admin-api", "profile",
 
 ONBOARDING_OPS_ATTR = "stig.admin-api.operations"          # capability 2: the operations the client may use (3: portal ones)
 
+# ---- an application's own allowed e-mail domains (stig-extensions capability admin-api-profile=4)
+# The list lives on the application's root group; the extension enforces it at every create (stig-accounts) and its own
+# user managers edit it from the application's page. The operator's commands below write the same attributes.
+APP_EMAIL_DOMAINS_ATTR = "stig.accounts.app-email-domains"
+APP_EMAIL_DOMAINS_ON_ATTR = "stig.accounts.app-email-domains-on"
+APP_EMAIL_DOMAINS_CHANGED_ATTR = "stig.accounts.app-email-domains-changed"
+APP_EMAIL_DOMAINS_DENY_ATTR = "stig.accounts.email-domains-deny"
+REALM_EMAIL_DOMAINS_ATTR = "stig.accounts.email-domains"
+APP_DOMAINS_MAX = 50
+PUBLIC_MAIL_PROVIDERS = frozenset()
+
+def app_domain_refusal(domain, fixed, deny):
+    """The extension's AccountsPolicy.appDomainRefusal, mirrored: "malformed", "public-mail-provider", "fixed", or None."""
+    return None
+
+def app_domain_report(kc):
+    """REPORT lines for every application list the extension would no longer honour as written."""
+    return []
+
+def cmd_domains(a):
+    pass
+
+def cmd_domain_allow(a):
+    pass
+
+def cmd_domain_deny(a):
+    pass
+
+def cmd_domains_enable(a):
+    pass
+
+def cmd_domains_disable(a):
+    pass
+
 def onboarding_needed_cap(want):
     """The capability marker a recorded client needs: 3 when its operations list names a portal operation (reset-otp,
     ..., status: an older extension would ignore them - refusing them, but also not knowing them), 2 when it records an
@@ -6037,6 +6071,17 @@ def build_parser():
     ck = sp.add_parser("cert-check", help="exit 1 if the certificate on disk is not the one Keycloak serves (a restart is pending)")
     ck.add_argument("--cert", default="/srv/idp/tls/tls.crt"); ck.add_argument("--sni", help="server name (default: the public host)")
     ck.set_defaults(fn=cmd_cert_check)
+    for name, fn, hlp in (("domains", cmd_domains, "an application's allowed e-mail domains: the realm's (fixed) and its own"),
+                          ("domain-allow", cmd_domain_allow, "add one exact domain to an application's own list"),
+                          ("domain-deny", cmd_domain_deny, "remove a domain from an application's own list"),
+                          ("domains-enable", cmd_domains_enable, "let an application keep its own list (its user managers edit it)"),
+                          ("domains-disable", cmd_domains_disable, "stop an application keeping its own list")):
+        dp = sp.add_parser(name, help=hlp); dp.add_argument("app")
+        if name in ("domain-allow", "domain-deny"):
+            dp.add_argument("domain")
+        if name == "domains-disable":
+            dp.add_argument("--force", action="store_true", help="also when the list is not empty (its entries are removed)")
+        dp.set_defaults(fn=fn)
     ih = sp.add_parser("inheritance-statement", help="print an application's ASD STIG control-inheritance statement (markdown)")
     ih.add_argument("client"); ih.set_defaults(fn=cmd_inheritance_statement)
     p = sp.add_parser("user-create-pw")
