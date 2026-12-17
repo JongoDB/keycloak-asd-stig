@@ -550,6 +550,12 @@ final class AccountsPolicy {
     /** Realm attribute: further domains no application may add (comma list), beyond PUBLIC_MAIL_PROVIDERS. */
     static final String APP_EMAIL_DOMAINS_DENY = "stig.accounts.email-domains-deny";
     static final int APP_DOMAINS_MAX = 50;
+    /** Group attribute on an application's root group: the last change to its list, "<ISO-8601 time> <username>". */
+    static final String APP_EMAIL_DOMAINS_CHANGED = "stig.accounts.app-email-domains-changed";
+    /** An application's own user managers: the members of /roles/<app> + this suffix. */
+    static final String APP_MANAGER_SUFFIX = "-user-manager";
+    /** Reads of an application's list: per caller, in any 60 seconds. */
+    static final int APP_DOMAIN_READS_PER_MINUTE = 60;
     /** Writes to an application's list: per caller, in any 60 minutes. */
     static final int APP_DOMAIN_WRITES_PER_HOUR = 20;
     /** Public mail providers: an address there says nothing about who holds it, so no application may allow one. */
@@ -585,7 +591,7 @@ final class AccountsPolicy {
      *  one on the list of the application the account is created into (`targetAppDomains`: that application's list only,
      *  null or empty when it keeps none). */
     static boolean createDomainAllowed(String email, String callerDomains, java.util.Collection<String> targetAppDomains) {
-        return emailDomainAllowed(email, callerDomains);
+        return emailDomainAllowed(email, callerDomains) || appDomainAllowed(email, targetAppDomains);
     }
 
     /** Whether `email`'s domain is exactly one of an application's own domains (never a suffix match). */

@@ -48,11 +48,12 @@ final class AdminApiStepUp {
     static final java.util.Set<String> LEGACY_OPERATIONS = java.util.Set.of("create", "setup-email", "disable", "membership");
     /** The account operations an application's admin page may offer (stig-accounts): never allowed unless listed. */
     static final java.util.Set<String> PORTAL_OPERATIONS = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout",
-            "link-cac", "unlink-cac", "replace-cac", "status", "enable", "require-otp", "temp-password", "update-profile", "classroom");
+            "link-cac", "unlink-cac", "replace-cac", "status", "enable", "require-otp", "temp-password", "update-profile", "classroom",
+            "domains-read", "domains-write");
     /** The portal operations that write (a POST on stig-accounts/users/{id}/{op}, or PUT/DELETE on users/{id}/cac for
      *  replace-cac/unlink-cac); `status` is the one read. */
     static final java.util.Set<String> PORTAL_WRITES = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout", "link-cac",
-            "unlink-cac", "replace-cac", "enable", "require-otp", "temp-password", "update-profile");
+            "unlink-cac", "replace-cac", "enable", "require-otp", "temp-password", "update-profile", "domains-write");
     /** The portal writes that are a POST on stig-accounts/users/{id}/{op} (the others are PUT/DELETE users/{id}/cac). */
     static final java.util.Set<String> POSTED_WRITES = java.util.Set.of("reset-otp", "reset-password", "unlock", "logout", "link-cac", "enable", "require-otp", "temp-password");
     static final java.util.Set<String> OPERATIONS = union(LEGACY_OPERATIONS, PORTAL_OPERATIONS);
@@ -118,6 +119,7 @@ final class AdminApiStepUp {
             if (statusRead(segs)) return ops.contains("status") ? Verdict.ALLOW : Verdict.REFUSE;
             if (segs.size() == 2 && segs.get(0).equals("stig-accounts") && segs.get(1).equals("classroom"))
                 return ops.contains("classroom") ? Verdict.ALLOW : Verdict.REFUSE;   // the state read: listed like the switch
+            if (appDomains(segs, 4)) return ops.contains("domains-read") ? Verdict.ALLOW : Verdict.REFUSE;
             return readAllowed(segs) ? Verdict.ALLOW : Verdict.REFUSE;
         }
         String op = writeOperation(m, segs);
@@ -170,6 +172,7 @@ final class AdminApiStepUp {
             if (n == 4 && id(s.get(2)) && POSTED_WRITES.contains(s.get(3))) return s.get(3);
             return null;
         }
+        if ((m.equals("PUT") || m.equals("DELETE")) && appDomains(s, 5)) return "domains-write";
         if ((m.equals("PUT") || m.equals("DELETE")) && n == 4 && s.get(0).equals("stig-accounts") && s.get(1).equals("users")
                 && id(s.get(2)) && s.get(3).equals("cac")) {
             return m.equals("PUT") ? "replace-cac" : "unlink-cac";
@@ -182,6 +185,16 @@ final class AdminApiStepUp {
     }
 
     static boolean writeAllowed(String m, List<String> s) { return writeOperation(m, s) != null; }
+
+    /** An application's name as a path segment: a root group's name, plain. */
+    static final Pattern APP = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
+
+    /** stig-accounts/apps/{app}/allowed-domains (n = 4: the list) or .../allowed-domains/{domain} (n = 5: one domain).
+     *  The domain segment is the resource's to check (malformed: 400); segments reach here non-empty (afterRealm). */
+    static boolean appDomains(List<String> s, int n) {
+        return s.size() == n && s.get(0).equals("stig-accounts") && s.get(1).equals("apps") && s.get(2) != null
+                && APP.matcher(s.get(2)).matches() && s.get(3).equals("allowed-domains");
+    }
 
     static boolean id(String x) { return x != null && ID.matcher(x).matches(); }
 

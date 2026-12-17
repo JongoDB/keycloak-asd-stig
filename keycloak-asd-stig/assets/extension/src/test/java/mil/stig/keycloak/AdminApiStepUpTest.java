@@ -198,6 +198,7 @@ public final class AdminApiStepUpTest {
         t("domains: POST a domain: refused", AdminApiStepUp.decide(P, null, rw, "POST", dom, NOW, NOW), Verdict.REFUSE);
         t("domains: PUT the list itself (no domain): refused", AdminApiStepUp.decide(P, null, rw, "PUT", doms, NOW, NOW), Verdict.REFUSE);
         t("domains: an empty application: refused", AdminApiStepUp.decide(P, null, rw, "GET", s("stig-accounts", "apps", "", "allowed-domains"), NOW, NOW), Verdict.REFUSE);
+        t("domains: another segment in place of allowed-domains: refused", AdminApiStepUp.decide(P, null, rw, "PUT", s("stig-accounts", "apps", "app-a", "domains", "x.org"), NOW, NOW), Verdict.REFUSE);
         t("domains: anything beyond the domain: refused", AdminApiStepUp.decide(P, null, rw, "PUT", s("stig-accounts", "apps", "app-a", "allowed-domains", "x.org", "y"), NOW, NOW), Verdict.REFUSE);
 
         System.out.printf("AdminApiStepUpTest: %d/%d passed%n", run - failed, run);
