@@ -1967,6 +1967,8 @@ def write_report(rows, results, path, p, caps):
 def cmd_verify(a):
     p = load_profile(a.profile, getattr(a, 'clients_dir', None))
     kc = KC(a.url or p["keycloak"]["url"], p["keycloak"]["admin_realm"], os.environ.get("KC_CACERT"))
+    if getattr(a, "wait", 0):
+        kc.wait_ready(a.wait)
     caps = server_capabilities(kc)
     ch = Checker(kc, p, caps, a.live_url or (a.url or p["keycloak"]["url"]),
                  http_ports=[int(x) for x in (getattr(a, "http_ports", "") or "").split(",") if x.strip()])
@@ -2488,6 +2490,7 @@ def main():
     ap_.add_argument("--clients-dir", help="directory of per-service client *.json files (or STIG_CLIENTS_DIR)"); ap_.set_defaults(fn=cmd_apply)
     v = sub.add_parser("verify"); v.add_argument("--profile", required=True); v.add_argument("--url")
     v.add_argument("--live-url"); v.add_argument("--deploy-dir"); v.add_argument("--out", default="reports")
+    v.add_argument("--wait", type=int, default=0, help="seconds to wait for Keycloak to answer before checking")
     v.add_argument("--trust-anchors", help="directory of trust-anchor PEMs, for pki.crl_coverage (default /opt/keycloak/data/cac/anchors)")
     v.add_argument("--keycloak-conf", help="Keycloak conf dir that crl-relative-path resolves against (default /opt/keycloak/conf)")
     v.add_argument("--http-ports", default="", help="extra comma-separated ports to probe for a clear-text HTTP Keycloak listener (the HTTPS port and 8080 are always probed)")

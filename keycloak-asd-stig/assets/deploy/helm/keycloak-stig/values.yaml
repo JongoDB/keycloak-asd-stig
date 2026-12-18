@@ -48,6 +48,7 @@ stig:
   clients: []                       # client objects registered by this release
   clientConfigMaps: []              # names of ConfigMaps owned by individual services, each with *.json client files
   verifySchedule: "17 3 * * *"
+  verifyWait: 120                   # seconds the scheduled verify waits for Keycloak to answer before it checks
   notifyEmails: ""
 
 extraEnv: []

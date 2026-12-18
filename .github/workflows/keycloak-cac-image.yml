@@ -15,9 +15,9 @@ on:
             ".github/workflows/keycloak-cac-image.yml"]
   push:
     branches: [main]
+    # no chart path here: the chart is not in the image, so a chart-only merge publishes nothing (pull requests still test it)
     paths: ["keycloak-cac/**", "keycloak-asd-stig/assets/extension/**", "keycloak-asd-stig/assets/theme/**",
-            "keycloak-asd-stig/scripts/**", "keycloak-asd-stig/references/**", "keycloak-asd-stig/assets/deploy/helm/**",
-            ".github/workflows/keycloak-cac-image.yml"]
+            "keycloak-asd-stig/scripts/**", "keycloak-asd-stig/references/**", ".github/workflows/keycloak-cac-image.yml"]
   workflow_dispatch:
 permissions:
   contents: read
