@@ -130,10 +130,12 @@ ONBOARDING_KEYS = {"defaultApps", "clientIds", "operations"}
 # redirect and origin - a client has exactly one), all built, recorded and guarded the same way.
 DEFAULT_ONBOARDING_CLIENT = "idp-onboarding"
 # What an onboarding client may do (stig-extensions' admin-API profile, stig.admin-api.operations): the four the profile
-# always knew, and the portal operations (stig-extensions capability admin-api-profile=3), each off unless listed.
+# always knew, and the portal operations (stig-extensions capability admin-api-profile=3; domains-read and domains-write,
+# an application's own allowed e-mail domains, need 4), each off unless listed.
 ONBOARDING_LEGACY_OPS = ("create", "setup-email", "disable", "membership")
 ONBOARDING_PORTAL_OPS = ("reset-otp", "reset-password", "unlock", "logout", "link-cac", "unlink-cac", "replace-cac", "status",
-                         "enable", "require-otp", "temp-password", "update-profile", "classroom")
+                         "enable", "require-otp", "temp-password", "update-profile", "classroom", "domains-read", "domains-write")
+ONBOARDING_DOMAIN_OPS = ("domains-read", "domains-write")
 ONBOARDING_OPERATIONS = ONBOARDING_LEGACY_OPS + ONBOARDING_PORTAL_OPS
 # by default the portal never disables (offboarding = removing the app's roles); a whole-account disable is a hand-off
 ONBOARDING_DEFAULT_OPS = ("create", "setup-email", "membership")
@@ -1928,11 +1930,173 @@ ONBOARDING_DEFAULT_SCOPES = ("acr", "basic", "email", "kc-admin-api", "profile",
 
 ONBOARDING_OPS_ATTR = "stig.admin-api.operations"          # capability 2: the operations the client may use (3: portal ones)
 
+# ---- an application's own allowed e-mail domains (stig-extensions capability admin-api-profile=4)
+# The list lives on the application's root group; the extension enforces it at every create (stig-accounts) and its own
+# user managers edit it from the application's page. The operator's commands below write the same attributes.
+APP_EMAIL_DOMAINS_ATTR = "stig.accounts.app-email-domains"
+APP_EMAIL_DOMAINS_ON_ATTR = "stig.accounts.app-email-domains-on"
+APP_EMAIL_DOMAINS_CHANGED_ATTR = "stig.accounts.app-email-domains-changed"
+APP_EMAIL_DOMAINS_DENY_ATTR = "stig.accounts.email-domains-deny"
+REALM_EMAIL_DOMAINS_ATTR = "stig.accounts.email-domains"
+APP_DOMAINS_MAX = 50
+# the extension's AccountsPolicy.PUBLIC_MAIL_PROVIDERS, the same 28
+PUBLIC_MAIL_PROVIDERS = frozenset((
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com",
+    "aol.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
+    "mail.com", "zoho.com", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com", "tutanota.com", "tuta.io",
+    "fastmail.com", "hey.com"))
+# the extension's AccountsPolicy.APP_DOMAIN and DOMAIN_ENTRY. Always fullmatch: Java's matches() takes the whole
+# input, while re.match with $ also accepts a trailing newline ("gmail.com\n" would pass as a new domain).
+APP_DOMAIN_RE = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?")
+DOMAIN_ENTRY_RE = re.compile(r"\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+
+def email_domain_allowed(domain, domains):
+    """The extension's AccountsPolicy.emailDomainAllowed for a bare domain: `domains` a comma list (".mil" = any domain
+    ending in .mil, "example.org" = exactly it), None = ".mil"; a malformed list allows nothing."""
+    entries = []
+    for e in (".mil" if domains is None else domains).split(","):
+        x = e.strip().lower()
+        if not x:
+            continue
+        if not DOMAIN_ENTRY_RE.fullmatch(x):
+            return False
+        entries.append(x)
+    return any((domain.endswith(x) and len(domain) > len(x)) if x.startswith(".") else domain == x for x in entries)
+
+def app_domain_refusal(domain, fixed, deny):
+    """The extension's AccountsPolicy.appDomainRefusal, mirrored: "malformed", "public-mail-provider", "fixed", or None.
+    The domain is lower-cased first; `fixed` is the realm's list (None: .mil), `deny` its extra deny list (comma list)."""
+    if domain is None:
+        return "malformed"
+    domain = domain.lower()
+    if not APP_DOMAIN_RE.fullmatch(domain):
+        return "malformed"
+    if domain in PUBLIC_MAIL_PROVIDERS or domain in {e.strip().lower() for e in (deny or "").split(",")}:
+        return "public-mail-provider"
+    if email_domain_allowed(domain, fixed):
+        return "fixed"
+    return None
+
+def _realm_domain_lists(kc):
+    at = (kc.api("GET", "") or {}).get("attributes") or {}
+    return at.get(REALM_EMAIL_DOMAINS_ATTR), at.get(APP_EMAIL_DOMAINS_DENY_ATTR)
+
+def _app_root(kc, app):
+    """The configured application's root group, or exit REFUSED."""
+    if app not in APP_CLIENTS:                         # never roles or operators: the config refuses those names
+        sys.exit("REFUSED: %s is not an application this IdP serves (%s)" % (app, ", ".join(APP_CLIENTS)))
+    return group_by_path(kc, "/" + app) or sys.exit("REFUSED: /%s does not exist; run roles-setup" % app)
+
+def _put_group_attrs(kc, g, attrs):
+    """Write a group's whole attribute map (Keycloak replaces it): read-modify-write from the group as just read."""
+    rep = dict(g); rep["attributes"] = attrs
+    kc.api("PUT", "/groups/%s" % g["id"], rep)
+
+def _stamp(attrs):
+    attrs[APP_EMAIL_DOMAINS_CHANGED_ATTR] = ["%s idp-admin.py (operator)" % time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())]
+
+def cmd_domains(a):
+    kc = KC(); g = _app_root(kc, a.app); fixed, deny = _realm_domain_lists(kc)
+    at = g.get("attributes") or {}
+    print("%s: fixed (the realm's list, every application): %s" % (a.app, fixed if fixed is not None else ".mil (default)"))
+    if (at.get(APP_EMAIL_DOMAINS_ON_ATTR) or [""])[0] != "true":
+        print("%s keeps no list of its own (domains-enable %s to let its user managers keep one)" % (a.app, a.app))
+    entries = sorted(at.get(APP_EMAIL_DOMAINS_ATTR) or [])
+    print("%s's own (%d of %d):" % (a.app, len(entries), APP_DOMAINS_MAX))
+    for d in entries:
+        why = app_domain_refusal(d, fixed, deny)
+        print("  %s%s" % (d, "" if why is None else "   (NOT honoured: %s)" % why))
+    ch = (at.get(APP_EMAIL_DOMAINS_CHANGED_ATTR) or [None])[0]
+    print("last change: %s" % (ch or "never"))
+
+def cmd_domain_allow(a):
+    kc = KC(); g = _app_root(kc, a.app); fixed, deny = _realm_domain_lists(kc)
+    at = dict(g.get("attributes") or {})
+    if (at.get(APP_EMAIL_DOMAINS_ON_ATTR) or [""])[0] != "true":
+        sys.exit("REFUSED: %s keeps no list of its own: domains-enable %s first" % (a.app, a.app))
+    d = (a.domain or "").lower()
+    why = app_domain_refusal(a.domain, fixed, deny)
+    if why:
+        sys.exit("REFUSED: %s: %s" % (a.domain, why))
+    have = sorted(at.get(APP_EMAIL_DOMAINS_ATTR) or [])
+    if d in have:
+        print("%s is already on %s's list: nothing changed" % (d, a.app)); return
+    if len(have) >= APP_DOMAINS_MAX:
+        sys.exit("REFUSED: %s's list is full (%d): remove one first" % (a.app, APP_DOMAINS_MAX))
+    at[APP_EMAIL_DOMAINS_ATTR] = sorted(have + [d]); _stamp(at)
+    _put_group_attrs(kc, g, at)
+    print("%s added to %s's list (%d of %d)" % (d, a.app, len(have) + 1, APP_DOMAINS_MAX))
+
+def cmd_domain_deny(a):
+    kc = KC(); g = _app_root(kc, a.app)
+    at = dict(g.get("attributes") or {})
+    d = (a.domain or "").lower()
+    have = sorted(at.get(APP_EMAIL_DOMAINS_ATTR) or [])
+    if d not in have:
+        print("%s is not on %s's list: nothing changed" % (d, a.app)); return
+    rest = [x for x in have if x != d]                 # whatever its standing: a denied or stale entry can always go
+    if rest:
+        at[APP_EMAIL_DOMAINS_ATTR] = rest
+    else:
+        at.pop(APP_EMAIL_DOMAINS_ATTR, None)
+    _stamp(at)
+    _put_group_attrs(kc, g, at)
+    print("%s removed from %s's list" % (d, a.app))
+
+def cmd_domains_enable(a):
+    kc = KC(); g = _app_root(kc, a.app)
+    at = dict(g.get("attributes") or {})
+    if (at.get(APP_EMAIL_DOMAINS_ON_ATTR) or [""])[0] == "true":
+        print("%s already keeps its own list: nothing changed" % a.app); return
+    at[APP_EMAIL_DOMAINS_ON_ATTR] = ["true"]
+    _put_group_attrs(kc, g, at)
+    print("%s now keeps its own list of allowed e-mail domains (empty); its user managers edit it" % a.app)
+
+def cmd_domains_disable(a):
+    kc = KC(); g = _app_root(kc, a.app)
+    at = dict(g.get("attributes") or {})
+    have = at.get(APP_EMAIL_DOMAINS_ATTR) or []
+    if have and not a.force:
+        sys.exit("REFUSED: %s's list holds %d domain(s) (%s): --force removes them too" % (a.app, len(have), ", ".join(sorted(have))))
+    for k in (APP_EMAIL_DOMAINS_ON_ATTR, APP_EMAIL_DOMAINS_ATTR):
+        at.pop(k, None)
+    _stamp(at)
+    _put_group_attrs(kc, g, at)
+    print("%s keeps no list of its own any more%s" % (a.app, " (%d removed)" % len(have) if have else ""))
+
+def app_domain_report(kc):
+    """REPORT lines (report only, nothing changed): an application entry the extension would no longer honour (it
+    re-checks every entry at each create), a list without its switch, and a list on a group that is no application."""
+    fixed, deny = _realm_domain_lists(kc)
+    out = []
+    for g in kc.api("GET", "/groups?briefRepresentation=false&max=1000") or []:
+        at = g.get("attributes") or {}
+        entries = at.get(APP_EMAIL_DOMAINS_ATTR) or []
+        on = (at.get(APP_EMAIL_DOMAINS_ON_ATTR) or [""])[0] == "true"
+        if not entries and not on:
+            continue
+        name = g.get("name")
+        if name not in APP_CLIENTS:
+            out.append("STIG-APP-DOMAINS-NOT-AN-APP /%s carries an allowed-domains list but is no application: remove "
+                       "its %s attributes; nothing changed" % (name, APP_EMAIL_DOMAINS_ATTR))
+            continue
+        if entries and not on:
+            out.append("STIG-APP-DOMAINS-SWITCH-OFF %s holds %d domain(s) with its switch off (they are not honoured): "
+                       "domains-enable %s, or domains-disable %s --force; nothing changed" % (name, len(entries), name, name))
+        for d in sorted(entries):
+            why = app_domain_refusal(d, fixed, deny)
+            if why:
+                out.append("STIG-APP-DOMAIN-STALE %s's entry %s is not honoured (%s): domain-deny %s %s; nothing changed"
+                           % (name, d, why, name, d))
+    return out
+
 def onboarding_needed_cap(want):
     """The capability marker a recorded client needs: 3 when its operations list names a portal operation (reset-otp,
     ..., status: an older extension would ignore them - refusing them, but also not knowing them), 2 when it records an
     operations list, else 1."""
     ops = (want or {}).get("operations")
+    if ops and any(o in ONBOARDING_DOMAIN_OPS for o in ops):
+        return 4
     if ops and any(o in ONBOARDING_PORTAL_OPS for o in ops):
         return 3
     return 2 if ops else 1
@@ -2206,8 +2370,10 @@ def cmd_onboarding_client_setup(a):
     if not cap or cap < need:
         sys.exit("REFUSED: the deployed stig-extensions does not enforce %s (capability %s=%s, needs %d): upgrade the image "
                  "first; the client would otherwise reach more than it should" % (
-                     {1: "the admin-API profile", 2: "an operations list"}.get(need, "the portal operations (%s)" % ", ".join(
-                         x for x in ops if x in ONBOARDING_PORTAL_OPS)), GATE_ADMIN_API_PROFILE_KEY, cap, need))
+                     {1: "the admin-API profile", 2: "an operations list"}.get(need, "the %s operations (%s)" % (
+                         "application-domain" if need == 4 else "portal", ", ".join(
+                         x for x in ops if x in (ONBOARDING_DOMAIN_OPS if need == 4 else ONBOARDING_PORTAL_OPS)))),
+                     GATE_ADMIN_API_PROFILE_KEY, cap, need))
     rm = find_client(kc, "realm-management") or sys.exit("no realm-management client")
     # the application trees the page serves (recorded; reach itself is per person: each caller writes only the trees
     # their own manager roles cover - FGAP, sync_delegations - so listing a tree here grants nobody anything)
@@ -3745,6 +3911,7 @@ def cmd_guard(a):
         misaligned += edipi_usernames(kc)               # REPORT ONLY: an EDIPI as a username
         ra_report, ra_info = referer_audit_report(kc)
         misaligned += ra_report                         # REPORT ONLY: the Referer audit switched off (V-222447)
+        misaligned += app_domain_report(kc)             # REPORT ONLY: an application's allowed-domain entry no longer honoured
         misaligned += entra_mfa_report(kc, a.fix)       # whose MFA counts for an administrator differs from the config; --fix narrows only
         expired_cards, pending_cards_ = pending_cards(kc)
         misaligned += expired_cards                     # REPORT ONLY: an invite's card never presented in time
@@ -6037,6 +6204,17 @@ def build_parser():
     ck = sp.add_parser("cert-check", help="exit 1 if the certificate on disk is not the one Keycloak serves (a restart is pending)")
     ck.add_argument("--cert", default="/srv/idp/tls/tls.crt"); ck.add_argument("--sni", help="server name (default: the public host)")
     ck.set_defaults(fn=cmd_cert_check)
+    for name, fn, hlp in (("domains", cmd_domains, "an application's allowed e-mail domains: the realm's (fixed) and its own"),
+                          ("domain-allow", cmd_domain_allow, "add one exact domain to an application's own list"),
+                          ("domain-deny", cmd_domain_deny, "remove a domain from an application's own list"),
+                          ("domains-enable", cmd_domains_enable, "let an application keep its own list (its user managers edit it)"),
+                          ("domains-disable", cmd_domains_disable, "stop an application keeping its own list")):
+        dp = sp.add_parser(name, help=hlp); dp.add_argument("app")
+        if name in ("domain-allow", "domain-deny"):
+            dp.add_argument("domain")
+        if name == "domains-disable":
+            dp.add_argument("--force", action="store_true", help="also when the list is not empty (its entries are removed)")
+        dp.set_defaults(fn=fn)
     ih = sp.add_parser("inheritance-statement", help="print an application's ASD STIG control-inheritance statement (markdown)")
     ih.add_argument("client"); ih.set_defaults(fn=cmd_inheritance_statement)
     p = sp.add_parser("user-create-pw")

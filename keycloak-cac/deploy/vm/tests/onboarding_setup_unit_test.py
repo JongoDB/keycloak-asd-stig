@@ -72,7 +72,11 @@ for name, clients, files in (("add-client's client", [rm, managed], {}),
           (str(r)[:110], kc.writes))
 
 # ---- the portal operations (reset-otp, reset-password, unlock, logout, link-cac, unlink-cac, replace-cac, status): off unless listed
-check("the portal operations are thirteen, the operations seventeen", len(M.ONBOARDING_PORTAL_OPS) == 13 and len(M.ONBOARDING_OPERATIONS) == 17)
+check("the portal operations are fifteen, the operations nineteen (domains-read, domains-write)",
+      len(M.ONBOARDING_PORTAL_OPS) == 15 and len(M.ONBOARDING_OPERATIONS) == 19, (len(M.ONBOARDING_PORTAL_OPS), len(M.ONBOARDING_OPERATIONS)))
+check("capability: any domains operation needs 4 (the extension's application-domain operations)",
+      [M.onboarding_needed_cap({"operations": ["domains-read"]}), M.onboarding_needed_cap({"operations": ["unlock", "domains-write"]})] == [4, 4],
+      [M.onboarding_needed_cap({"operations": ["domains-read"]}), M.onboarding_needed_cap({"operations": ["unlock", "domains-write"]})])
 check("temp-password, enable, require-otp, update-profile and classroom are offered as portal operations",
       {"temp-password", "enable", "require-otp", "update-profile", "classroom"} <= set(M.ONBOARDING_PORTAL_OPS))
 check("listing temp-password needs the portal-operations capability (3)", M.onboarding_needed_cap({"operations": ["create", "temp-password"]}) == 3)
@@ -155,6 +159,26 @@ for capv, viol in ((2, True), (3, False)):
           (v == [CID] and kc_.c.get("enabled") is False) if viol else (v == [] and not writes),
           [l for l in out.getvalue().splitlines() if "DRIFT" in l][:1])
 
+# guard: a record with a domains operation on an image that states capability 3 is a violation
+DOMS = PORTAL + ["domains-read", "domains-write"]
+want_d = dict(want, operations=DOMS)
+M.load_onboarding = lambda: {CID: want_d}
+for capv, viol in ((3, True), (4, False)):
+    kc_ = ShapeKC(M.onboarding_rep(CID, want["redirect"], want["origin"], 300, False, DOMS))
+    writes = []
+    kc_.api_orig = kc_.api
+    def api_(method, path, obj=None, ok=(200, 201, 204), ok404=False, kc_=kc_, writes=writes):
+        if method == "PUT":
+            writes.append(path); kc_.c.update(obj); return None
+        return kc_.api_orig(method, path, obj, ok, ok404)
+    kc_.api = api_
+    M.gate_capability = lambda k, key, capv=capv: capv
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        v = M.onboarding_guard(kc_, True, None)
+    check("[guard] domains operations recorded, image capability %d: %s" % (capv, "a violation, the client DISABLED" if viol else "clean"),
+          (v == [CID] and kc_.c.get("enabled") is False) if viol else (v == [] and not writes), v)
+M.load_onboarding = lambda: {CID: want}
+
 # setup: portal operations on an image stating capability 2 are refused before anything is recorded or written
 kc = FakeKC([rm]); M.KC = lambda kc=kc: kc; M.host_client_files = lambda d=None: {}
 M.gate_capability = lambda kc_, key: 2
@@ -172,6 +196,19 @@ except SystemExit as e:
 check("[setup] create,unlock on an image with capability 2: REFUSED (needs 3), nothing recorded or written",
       isinstance(r, SystemExit) and "needs 3" in str(r) and "unlock" in str(r) and not os.path.exists(M.ONBOARDING_STATE) and not kc.writes,
       str(r)[:140])
+# setup: a domains operation on an image stating capability 3 is refused the same way
+M.gate_capability = lambda kc_, key: 3
+ns.operations = "create,domains-read"
+out = io.StringIO()
+try:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        M.cmd_onboarding_client_setup(ns)
+    r = None
+except SystemExit as e:
+    r = e
+check("[setup] create,domains-read on an image with capability 3: REFUSED (needs 4), nothing recorded or written",
+      isinstance(r, SystemExit) and "needs 4" in str(r) and not os.path.exists(M.ONBOARDING_STATE) and not kc.writes, str(r)[:140])
+M.gate_capability = lambda kc_, key: 2
 for bad in ("create,unlock-all", "status,", ""):
     ns.operations = bad
     try:

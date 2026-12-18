@@ -115,6 +115,8 @@ public final class AccountsPolicyTest {
         t("app domain: an IP literal is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("10.0.0.1", fixed, none)), true);
         t("app domain: a trailing dot is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("example.org.", fixed, none)), true);
         t("app domain: a port or path is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("example.org:443", fixed, none)), true);
+        // a guard: Matcher.matches() takes the whole input, so the extension never accepted this; the tool's mirror did
+        t("app domain: a trailing newline is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("gmail.com\n", fixed, none)), true);
         t("app domain: a label over 63 is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal("a".repeat(64) + ".org", fixed, none)), true);
         t("app domain: over 253 is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal(("a".repeat(60) + ".").repeat(5) + "org", fixed, none)), true);
         t("app domain: null or blank is malformed", "malformed".equals(AccountsPolicy.appDomainRefusal(" ", fixed, none)) && "malformed".equals(AccountsPolicy.appDomainRefusal(null, fixed, none)), true);
