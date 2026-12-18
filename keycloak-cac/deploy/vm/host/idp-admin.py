@@ -1945,9 +1945,10 @@ PUBLIC_MAIL_PROVIDERS = frozenset((
     "aol.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
     "mail.com", "zoho.com", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com", "tutanota.com", "tuta.io",
     "fastmail.com", "hey.com"))
-# the extension's AccountsPolicy.APP_DOMAIN and DOMAIN_ENTRY
-APP_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
-DOMAIN_ENTRY_RE = re.compile(r"^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+# the extension's AccountsPolicy.APP_DOMAIN and DOMAIN_ENTRY. Always fullmatch: Java's matches() takes the whole
+# input, while re.match with $ also accepts a trailing newline ("gmail.com\n" would pass as a new domain).
+APP_DOMAIN_RE = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?")
+DOMAIN_ENTRY_RE = re.compile(r"\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
 
 def email_domain_allowed(domain, domains):
     """The extension's AccountsPolicy.emailDomainAllowed for a bare domain: `domains` a comma list (".mil" = any domain
@@ -1957,7 +1958,7 @@ def email_domain_allowed(domain, domains):
         x = e.strip().lower()
         if not x:
             continue
-        if not DOMAIN_ENTRY_RE.match(x):
+        if not DOMAIN_ENTRY_RE.fullmatch(x):
             return False
         entries.append(x)
     return any((domain.endswith(x) and len(domain) > len(x)) if x.startswith(".") else domain == x for x in entries)
@@ -1968,7 +1969,7 @@ def app_domain_refusal(domain, fixed, deny):
     if domain is None:
         return "malformed"
     domain = domain.lower()
-    if not APP_DOMAIN_RE.match(domain):
+    if not APP_DOMAIN_RE.fullmatch(domain):
         return "malformed"
     if domain in PUBLIC_MAIL_PROVIDERS or domain in {e.strip().lower() for e in (deny or "").split(",")}:
         return "public-mail-provider"

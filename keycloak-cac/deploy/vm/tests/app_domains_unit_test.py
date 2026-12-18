@@ -16,7 +16,7 @@ commands write the same attributes for the IdP's operator, with the same rules, 
 
   python3 app_domains_unit_test.py
 """
-import argparse, contextlib, copy, importlib.machinery, importlib.util, io, os, sys
+import argparse, contextlib, copy, importlib.machinery, importlib.util, io, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ.setdefault("IDP_ADMIN_CONFIG", os.path.join(HERE, "fixtures", "idp-admin.test.json"))
@@ -102,7 +102,21 @@ check("[mirror] app domain: the realm's deny list refuses too",
       R("mail.example.net", fixed, "other.example, mail.example.net") == "public-mail-provider")
 check("[mirror] app domain: an unset fixed list means the default (.mil)", R("navy.mil", None, none) == "fixed")
 check("[mirror] the public providers are the extension's 28", len(M.PUBLIC_MAIL_PROVIDERS) == 28, len(M.PUBLIC_MAIL_PROVIDERS))
+# by content: read the extension's own list from its source, so a provider added on one side only shows here
+_java = open(os.path.join(HERE, "..", "..", "..", "..", "keycloak-asd-stig", "assets", "extension", "src", "main", "java", "mil",
+                          "stig", "keycloak", "AccountsPolicy.java")).read()
+_java_set = _java.split("PUBLIC_MAIL_PROVIDERS = java.util.Set.of(", 1)[1].split(");", 1)[0]
+_java_providers = set(re.findall(r'"([^"]+)"', _java_set))
+check("[mirror] the public providers are the extension's, name for name",
+      len(_java_providers) == 28 and set(M.PUBLIC_MAIL_PROVIDERS) == _java_providers,
+      sorted(set(M.PUBLIC_MAIL_PROVIDERS) ^ _java_providers))
 check("[mirror] at most 50 domains", M.APP_DOMAINS_MAX == 50)
+# mutation-killers: the realm's list fails closed on one malformed entry, as the extension's does
+# (AccountsPolicyTest, the same names)
+for name, lst in (("malformed entry '*.mil': fails closed", "*.mil"),
+                  ("one malformed entry refuses the whole list", ".mil,@x.org"),
+                  ("entry with a space: fails closed", ".mil,x .org")):
+    check("[mirror] " + name, M.email_domain_allowed("army.mil", lst) is False, M.email_domain_allowed("army.mil", lst))
 
 # ---- domains-enable / domains-disable
 kc = FakeKC({"/" + APP: {}}, REALM)
