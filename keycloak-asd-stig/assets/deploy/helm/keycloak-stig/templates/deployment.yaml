@@ -8,7 +8,10 @@ spec:
   selector: {matchLabels: {app.kubernetes.io/name: keycloak-stig, app.kubernetes.io/instance: {{ .Release.Name }}}}
   template:
     metadata:
+      # the server's pods only: the Service, NetworkPolicy and PodDisruptionBudget select on this label, so the chart's
+      # Jobs (which carry kcs.labels too) are never taken for the server. The selector above stays as it is (immutable).
       labels: {{- include "kcs.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
     spec:
       securityContext: {{- include "kcs.podSecurity" . | nindent 8 }}
       automountServiceAccountToken: false

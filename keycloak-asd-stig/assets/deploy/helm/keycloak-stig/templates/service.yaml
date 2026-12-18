@@ -5,7 +5,7 @@ metadata:
   labels: {{- include "kcs.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.ingress.serviceType }}
-  selector: {app.kubernetes.io/name: keycloak-stig, app.kubernetes.io/instance: {{ .Release.Name }}}
+  selector: {app.kubernetes.io/name: keycloak-stig, app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: server}
   ports:
   - name: https
     port: 8443

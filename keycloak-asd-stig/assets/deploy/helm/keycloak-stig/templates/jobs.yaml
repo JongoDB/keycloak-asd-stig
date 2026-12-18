@@ -48,7 +48,7 @@ spec:
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
-      backoffLimit: 0
+      backoffLimit: 1
       template:
         metadata:
           labels: {{- include "kcs.labels" . | nindent 12 }}
@@ -62,7 +62,7 @@ spec:
             imagePullPolicy: {{ .Values.image.pullPolicy }}
             command: [sh, -c]
             args:
-            - kcstig-tools verify --live-url https://{{ include "kcs.name" . }}:8443 --out /tmp/reports --strict; rc=$?; cat /tmp/reports/*-report.md; exit $rc
+            - kcstig-tools verify --wait {{ .Values.stig.verifyWait | default 120 }} --live-url https://{{ include "kcs.name" . }}:8443 --out /tmp/reports --strict; rc=$?; cat /tmp/reports/*-report.md; exit $rc
             env:
             {{- include "kcs.toolsEnv" . | nindent 12 }}
             securityContext: {{- include "kcs.containerSecurity" . | nindent 14 }}
