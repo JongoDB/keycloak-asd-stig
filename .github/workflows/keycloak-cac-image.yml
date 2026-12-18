@@ -11,11 +11,13 @@ name: keycloak-cac image
 on:
   pull_request:
     paths: ["keycloak-cac/**", "keycloak-asd-stig/assets/extension/**", "keycloak-asd-stig/assets/theme/**",
-            "keycloak-asd-stig/scripts/**", "keycloak-asd-stig/references/**", ".github/workflows/keycloak-cac-image.yml"]
+            "keycloak-asd-stig/scripts/**", "keycloak-asd-stig/references/**", "keycloak-asd-stig/assets/deploy/helm/**",
+            ".github/workflows/keycloak-cac-image.yml"]
   push:
     branches: [main]
     paths: ["keycloak-cac/**", "keycloak-asd-stig/assets/extension/**", "keycloak-asd-stig/assets/theme/**",
-            "keycloak-asd-stig/scripts/**", "keycloak-asd-stig/references/**", ".github/workflows/keycloak-cac-image.yml"]
+            "keycloak-asd-stig/scripts/**", "keycloak-asd-stig/references/**", "keycloak-asd-stig/assets/deploy/helm/**",
+            ".github/workflows/keycloak-cac-image.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,6 +54,12 @@ jobs:
             echo "== $t"
             if [ "$t" = add_client_unit_test.py ]; then python3 "$t" --kcstig ../../../../keycloak-asd-stig; else python3 "$t"; fi
           done
+      - name: The scheduled STIG verify (kcstig.py verify --wait; keycloak-stig chart render guards), both always run
+        run: |
+          rc=0
+          python3 keycloak-asd-stig/scripts/tests/verify_wait_unit_test.py || rc=1
+          keycloak-asd-stig/scripts/tests/stig-chart-guards.sh || rc=1
+          exit $rc
       - name: crl-restart-ready's "ready before the first refresh" rule (log-line order, no Docker)
         run: bash keycloak-cac/tests/crl-restart-ready.sh --self-test
       - name: User-facing text is US English
