@@ -86,6 +86,7 @@ for name, dom, want_ in (
         ("app domain: an IP literal is malformed", "10.0.0.1", "malformed"),
         ("app domain: a trailing dot is malformed", "example.org.", "malformed"),
         ("app domain: a port or path is malformed", "example.org:443", "malformed"),
+        ("app domain: a trailing newline is malformed", "gmail.com\n", "malformed"),
         ("app domain: a label over 63 is malformed", "a" * 64 + ".org", "malformed"),
         ("app domain: over 253 is malformed", ("a" * 60 + ".") * 5 + "org", "malformed"),
         ("app domain: gmail.com is a public mail provider", "gmail.com", "public-mail-provider"),
