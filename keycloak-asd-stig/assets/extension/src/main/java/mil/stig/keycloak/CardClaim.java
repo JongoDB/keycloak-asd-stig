@@ -84,18 +84,38 @@ final class CardClaim {
 
     private static boolean blank(String s) { return s == null || s.isBlank(); }
 
+    /** At most this many new claims from one source (a keyed digest of the client address) per {@link #CAP_SECONDS}. */
+    static final int CLAIMS_PER_SOURCE_PER_HOUR = 10;
+    static final long CAP_SECONDS = 3600;
+    private static String sourceSlot(String source, int n) { return "stig-card-claim-src:" + source + ":" + n; }
+
+    /** The id of the live claim the card's index names, or null. */
+    private static String liveClaim(SingleUseObjectProvider store, String realm, String client, String cardKey) {
+        Map<String, String> held = store.get(cardKey(realm, client, cardKey));
+        String id = held == null ? null : held.get("id");
+        return id != null && store.contains(claimKey(id)) ? id : null;
+    }
+
     /** Issue a claim for this card, or return the one the card already holds for the same realm and client. cardKey is
-     *  a keyed digest, never the number; the notes must name the realm and the client. Returns null when refused or when
-     *  the store is busy with the same card (try again). */
+     *  a keyed digest, never the number; the notes must name the realm and the client; sourceKey names where the request
+     *  came from (a keyed digest of the client address), and a source gets at most CLAIMS_PER_SOURCE_PER_HOUR new claims
+     *  an hour. Returns null when refused, when the source is over its cap, or when the store is busy with the same card
+     *  (try again). */
     static String issue(SingleUseObjectProvider store, String cardKey, Map<String, String> notes, Supplier<String> newId,
                         String sourceKey) {
-        if (store == null || blank(cardKey) || notes == null || blank(notes.get(REALM)) || blank(notes.get(CLIENT))) return null;
+        if (store == null || blank(cardKey) || notes == null || blank(notes.get(REALM)) || blank(notes.get(CLIENT))
+                || blank(sourceKey)) return null;
         String realm = notes.get(REALM), client = notes.get(CLIENT);
-        Map<String, String> held = store.get(cardKey(realm, client, cardKey));
-        if (held != null && held.get("id") != null && store.contains(claimKey(held.get("id")))) return held.get("id");
+        String live = liveClaim(store, realm, client, cardKey);
+        if (live != null) return live;
         // one issue at a time per card and app: a second presentation at the same moment is told to try again
         if (!store.putIfAbsent(cardLock(realm, client, cardKey), LOCK_SECONDS)) return null;
         try {
+            live = liveClaim(store, realm, client, cardKey);      // re-read under the lock: another issue may have won
+            if (live != null) return live;
+            boolean slot = false;
+            for (int n = 0; n < CLAIMS_PER_SOURCE_PER_HOUR && !slot; n++) slot = store.putIfAbsent(sourceSlot(sourceKey, n), CAP_SECONDS);
+            if (!slot) return null;
             String id = newId.get();
             if (!wellFormed(id)) return null;
             Map<String, String> n = new java.util.HashMap<>(notes);
@@ -125,7 +145,15 @@ final class CardClaim {
             Map<String, String> taken = store.remove(claimKey(id));      // single use: of two at once, one gets the notes
             if (taken == null) return null;
             String card = taken.get(CARD);
-            if (card != null) store.remove(cardKey(realmId, clientId, card));
+            // the card's index goes only if it still names this claim: an issue that landed meanwhile keeps its own
+            if (card != null && store.putIfAbsent(cardLock(realmId, clientId, card), LOCK_SECONDS)) {
+                try {
+                    Map<String, String> idx = store.get(cardKey(realmId, clientId, card));
+                    if (idx != null && id.equals(idx.get("id"))) store.remove(cardKey(realmId, clientId, card));
+                } finally {
+                    store.remove(cardLock(realmId, clientId, card));
+                }
+            }
             return taken;
         } finally {
             store.remove(claimLock(id));
