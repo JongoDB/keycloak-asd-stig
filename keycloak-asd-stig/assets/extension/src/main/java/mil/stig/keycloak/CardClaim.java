@@ -87,7 +87,8 @@ final class CardClaim {
     /** Issue a claim for this card, or return the one the card already holds for the same realm and client. cardKey is
      *  a keyed digest, never the number; the notes must name the realm and the client. Returns null when refused or when
      *  the store is busy with the same card (try again). */
-    static String issue(SingleUseObjectProvider store, String cardKey, Map<String, String> notes, Supplier<String> newId) {
+    static String issue(SingleUseObjectProvider store, String cardKey, Map<String, String> notes, Supplier<String> newId,
+                        String sourceKey) {
         if (store == null || blank(cardKey) || notes == null || blank(notes.get(REALM)) || blank(notes.get(CLIENT))) return null;
         String realm = notes.get(REALM), client = notes.get(CLIENT);
         Map<String, String> held = store.get(cardKey(realm, client, cardKey));
