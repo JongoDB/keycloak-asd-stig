@@ -48,6 +48,7 @@ public final class CardClaimTest {
 
     static final String CARD_A = "k-card-a", CARD_B = "k-card-b";
     static final String ID1 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1", ID2 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2";
+    static final String ID3 = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC3";
 
     static Map<String, String> notes(String edipi, String client) {
         return Map.of(CardClaim.EDIPI, edipi, CardClaim.CLIENT, client, CardClaim.REALM, "r1", CardClaim.SUBJECT, "s-digest", CardClaim.ISSUER, "CN=DOD ID CA-72");
@@ -69,6 +70,7 @@ public final class CardClaimTest {
         t("clients: a prefix of a listed id is refused", CardClaim.clientAllowed("cyroid-devtest", "cyroid"), false);
         t("clients: no list refuses every client", CardClaim.clientAllowed(null, "logc2-fielding"), false);
         t("clients: an empty id is refused", CardClaim.clientAllowed("logc2-fielding", ""), false);
+        t("clients: an empty entry in the list matches no client", CardClaim.clientAllowed("logc2-fielding, ,cyroid-devtest", ""), false);
 
         // ---- the request page: https on one of the client's own redirect hosts, nothing else
         Set<String> hosts = Set.of("factory.example.mil", "pg.example.mil");
@@ -80,11 +82,15 @@ public final class CardClaimTest {
         t("request page: a javascript: address is refused", CardClaim.requestUrl("javascript:alert(1)", hosts) == null, true);
         t("request page: none set is refused", CardClaim.requestUrl(null, hosts) == null, true);
         t("request page: a host is matched exactly, not as a suffix", CardClaim.requestUrl("https://xfactory.example.mil/r", hosts) == null, true);
+        t("request page: a host in capitals is the same host",
+                "https://FACTORY.example.mil/request-access".equals(CardClaim.requestUrl("https://FACTORY.example.mil/request-access", hosts)), true);
 
         // ---- the link the holder follows carries the claim id only
         t("link: added as the first parameter", (CardClaim.PARAM + "=" + ID1).equals(query(CardClaim.link("https://pg.example.mil/request", ID1))), true);
         t("link: added after an existing parameter",
                 ("event=7&" + CardClaim.PARAM + "=" + ID1).equals(query(CardClaim.link("https://pg.example.mil/request?event=7", ID1))), true);
+        t("link: a #fragment is dropped, so the id is sent to the server",
+                ("https://pg.example.mil/request?" + CardClaim.PARAM + "=" + ID1).equals(CardClaim.link("https://pg.example.mil/request#top", ID1)), true);
 
         // ---- the id: 43 base64url characters
         t("id: 43 base64url characters is well formed", CardClaim.wellFormed(ID1), true);
@@ -104,6 +110,8 @@ public final class CardClaimTest {
         t("redeem: another client gets nothing", CardClaim.redeem(so, ID1, "cyroid-devtest") == null, true);
         t("redeem: and the claim is still there for the right client", "1234567890".equals(edipi(CardClaim.redeem(so, ID1, "logc2-fielding"))), true);
         t("redeem: a second time gets nothing (single use)", CardClaim.redeem(so, ID1, "logc2-fielding") == null, true);
+        t("redeem: the same card presented again at once gets a new claim, not the redeemed one",
+                ID3.equals(CardClaim.issue(so, CARD_A, notes("1234567890", "logc2-fielding"), ids(ID3))), true);
         int before = s.calls.get();
         t("redeem: a malformed id gets nothing", CardClaim.redeem(so, "not-an-id", "logc2-fielding") == null, true);
         t("redeem: and never touches the store", s.calls.get() == before, true);
