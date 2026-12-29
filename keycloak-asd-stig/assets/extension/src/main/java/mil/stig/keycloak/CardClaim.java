@@ -44,17 +44,18 @@ final class CardClaim {
     /** A claim id is 43 characters of base64url (32 random bytes, no padding). */
     static boolean wellFormed(String id) { return false; }
 
-    /** Issue a claim for this card, or return the one the card already holds. cardKey is a keyed digest, never the
-     *  number. Returns null when the store refused (try again). */
+    /** Issue a claim for this card, or return the one the card already holds for the same realm and client. cardKey is
+     *  a keyed digest, never the number; the notes must name the realm and the client. Returns null when refused or when
+     *  the store is busy with the same card (try again). */
     static String issue(SingleUseObjectProvider store, String cardKey, Map<String, String> notes, Supplier<String> newId) {
         return null;
     }
 
-    /** Redeem once: the notes when the claim exists and was issued for this client, else null. A refused client leaves
-     *  the claim in place. */
-    static Map<String, String> redeem(SingleUseObjectProvider store, String id, String clientId) { return null; }
+    /** Redeem once: the notes when the claim exists and was issued in this realm for this client, else null. A refused
+     *  caller leaves the claim in place; a claim another hold or redeem is working on is refused (try again). */
+    static Map<String, String> redeem(SingleUseObjectProvider store, String id, String clientId, String realmId) { return null; }
 
     /** Keep a claim for {@link #HOLD_SECONDS} while a request waits for approval. False when there is no such claim for
-     *  this client. */
-    static boolean hold(SingleUseObjectProvider store, String id, String clientId) { return false; }
+     *  this realm and client, or when a redeem is working on it. */
+    static boolean hold(SingleUseObjectProvider store, String id, String clientId, String realmId) { return false; }
 }
