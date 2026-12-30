@@ -56,6 +56,8 @@ refused "chart refuses edge with cardClaim on and a blank proxyTrustedAddresses"
 ok=$(render "${edge[@]}" --set stig.cardClaim.enabled=true --set ingress.proxyTrustedAddresses=10.42.0.0/16)
 has   "chart edge, cardClaim on, trusted addresses given: renders, claims allowed" "$ok" 'STIG_CARD_CLAIM_ALLOWED, value: "true"'
 has   "chart edge, cardClaim on, trusted addresses given: renders them" "$ok" 'KC_PROXY_TRUSTED_ADDRESSES, value: "10.42.0.0/16"'
+blank=$(render "${edge[@]}" --set 'ingress.proxyTrustedAddresses=  ')
+hasnt "chart edge, cardClaim off, a blank proxyTrustedAddresses: no KC_PROXY_TRUSTED_ADDRESSES rendered" "$blank" 'KC_PROXY_TRUSTED_ADDRESSES'
 if helm template t "$C" "${edge[@]}" >/dev/null 2>&1; then pass "chart edge with cardClaim off and no proxyTrustedAddresses still renders"
 else bad "chart edge with cardClaim off and no proxyTrustedAddresses refused"; fi
 # NOTES as helm renders them. helm template skips NOTES.txt and a dry-run install needs a cluster on some helm

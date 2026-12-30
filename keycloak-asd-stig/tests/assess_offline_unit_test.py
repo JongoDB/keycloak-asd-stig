@@ -97,6 +97,23 @@ t("assess finishes on an export whose mapper writes an identity binding", rc == 
 t("the provider's mappers are read: a mapper writing the binding -> idp.no_mapper_writes_identity_binding fails",
   status(binding, "idp.no_mapper_writes_identity_binding") == "fail")
 
+two = variant(link=False, mapper_attr="department")
+two["identityProviders"].append({"alias": "idp-two", "providerId": "oidc", "enabled": True, "config": {}})
+two["identityProviderMappers"].append({"name": "binding", "identityProviderAlias": "idp-two",
+                                       "identityProviderMapper": "hardcoded-attribute-idp-mapper",
+                                       "config": {"attribute": "binding_one", "attribute.value": "x"}})
+rc, both = assess("two-providers", two)
+ev = (both.get("idp.no_mapper_writes_identity_binding") or {}).get("evidence", "")
+t("two providers, the binding written only by idp-two's mapper: the check fails and names idp-two's mapper only",
+  rc == 0 and status(both, "idp.no_mapper_writes_identity_binding") == "fail" and "idp-two/binding" in ev
+  and "idp-one/binding" not in ev)
+
+norole = variant(link=False)
+norole["roles"]["client"]["account"] = [r for r in norole["roles"]["client"]["account"] if r["name"] != "manage-account"]
+rc, nr = assess("no-manage-account", norole)
+t("an account client without a manage-account role: assess finishes and the link check passes",
+  rc == 0 and status(nr, "realm.no_self_service_idp_link") == "pass")
+
 rc, none = assess("no-idp", variant(link=False, idp=False))
 t("assess finishes on an export with no identity provider", rc == 0 and bool(none))
 
