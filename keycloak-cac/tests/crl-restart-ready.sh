@@ -42,8 +42,9 @@ if [ "${1:-}" = "--self-test" ]; then   # the order rule and the stale-CRL selec
   st "one nextUpdate past: stale, naming it" "$(printf 'A.crl\t2000\nB.crl\t500\n' | stale_crls 1000)" "B.crl"
   st "nextUpdate equal to now is stale (cac-pki.sh crl_expired: -le)" "$(printf 'A.crl\t1000\n' | stale_crls 1000)" "A.crl"
   st "no or an unreadable nextUpdate is stale (fail closed, as crl_expired)" "$(printf 'A.crl\t\nB.crl\tx\n' | stale_crls 1000)" "A.crl B.crl"
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 4 stale-CRL cases"; exit 1; }
-  echo "PASS self-test: 8/8"; exit 0
+  st "a nextUpdate with trailing text (2000x) is unreadable, so stale" "$(printf 'A.crl\t2000x\n' | stale_crls 1000)" "A.crl"
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 5 stale-CRL cases"; exit 1; }
+  echo "PASS self-test: 9/9"; exit 0
 fi
 IMG="${1:?image}"; SRC="${2:-}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${CRL_RESTART_PORT:-18474}"
 GRACE=180; T="$(mktemp -d)"; N="kcc-crlrst-$$"; NET="$N-net"; VOL="$N-cache"
