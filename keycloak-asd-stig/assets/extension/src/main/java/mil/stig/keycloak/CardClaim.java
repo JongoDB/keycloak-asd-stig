@@ -87,6 +87,13 @@ final class CardClaim {
     /** At most this many new claims from one source (a keyed digest of the client address) per {@link #CAP_SECONDS}. */
     static final int CLAIMS_PER_SOURCE_PER_HOUR = 10;
     static final long CAP_SECONDS = 3600;
+
+    /** The environment variable a deployment sets to "false" to forbid card claims whatever the realm says. */
+    static final String ALLOWED_ENV = "STIG_CARD_CLAIM_ALLOWED";
+    /** Where the environment is read; tests replace it. */
+    static java.util.function.UnaryOperator<String> env = System::getenv;
+    /** True unless the deployment's setting is "false" (any case, trimmed); unset allows. RED STUB: not yet used. */
+    static boolean deploymentAllows(String setting) { return false; }
     private static String sourceSlot(String source, int n) { return "stig-card-claim-src:" + source + ":" + n; }
 
     /** The id of the live claim the card's index names, or null. */

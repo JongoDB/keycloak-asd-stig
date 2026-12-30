@@ -81,6 +81,7 @@ public final class CardClaimTest {
     static String edipi(Map<String, String> n) { return n == null ? null : n.get(CardClaim.EDIPI); }
 
     public static void main(String[] a) {
+        CardClaim.env = k -> null;   // the deployment's setting is unset unless a case sets it
         // ---- the switch: on only when the realm says exactly "true"
         t("switch: absent is off", CardClaim.enabled(null), false);
         t("switch: \"false\" is off", CardClaim.enabled("false"), false);
@@ -226,6 +227,19 @@ public final class CardClaimTest {
         t("cap: another source is not held back", idOf(12).equals(CardClaim.issue(so11, "k-card-10", notes("1000000020", "app-one"), ids(idOf(12)), "src-b")), true);
         s11.now = 3600;
         t("cap: an hour later the first source may again", idOf(13).equals(CardClaim.issue(so11, "k-card-11", notes("1000000021", "app-one"), ids(idOf(13)), "src-a")), true);
+        Store s11b = new Store();
+        SingleUseObjectProvider so11b = s11b.provider();
+        for (int i = 0; i < 10; i++) CardClaim.issue(so11b, "k-card-" + i, notes("10000000" + (10 + i), "app-one"), ids(idOf(40 + i)), "src-a");
+        s11b.now = 3599;
+        t("cap: at 3599 s the 11th from that source is still refused (the window is not shorter)",
+                CardClaim.issue(so11b, "k-card-10", notes("1000000020", "app-one"), ids(idOf(50)), "src-a") == null, true);
+        CardClaim.env = k -> CardClaim.ALLOWED_ENV.equals(k) ? "false" : null;
+        Store s11c = new Store();
+        SingleUseObjectProvider so11c = s11c.provider();
+        t("deployment: an issue where the deployment says \"false\" is refused",
+                quietly(() -> CardClaim.issue(so11c, CARD_A, notes("1234567890", "app-one"), ids(ID1), "src-a") == null), true);
+        t("deployment: and the store is never touched", s11c.calls.get() == 0, true);
+        CardClaim.env = k -> null;
         Store s12 = new Store();
         SingleUseObjectProvider so12 = s12.provider();
         t("cap: no source is refused (fail closed)", CardClaim.issue(so12, CARD_A, notes("1234567890", "app-one"), ids(ID1), " ") == null, true);

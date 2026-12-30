@@ -53,7 +53,7 @@ final class CardLabel {
         }
     }
 
-    private static byte[] key(KeycloakSession session, RealmModel realm) {
+    static byte[] key(KeycloakSession session, RealmModel realm) {
         try {
             for (String alg : new String[] {Algorithm.HS512, Algorithm.HS256}) {
                 KeyWrapper k = session.keys().getActiveKey(realm, KeyUse.SIG, alg);
