@@ -42,9 +42,13 @@ ingress:
   className: nginx
   host: sso.example.mil
   edgeCaSecret: ""                  # namespace/secret with ca.crt = DoD anchors, for ingress-nginx auth-tls-secret
-  # edge mode: the ingress controller's pod addresses (CIDR or list), the only peers Keycloak takes X-Forwarded-For
-  # from (KC_PROXY_TRUSTED_ADDRESSES). Required for stig.cardClaim.enabled in edge mode: card claims are capped per
-  # client address, and an untrusted header would let a client reset the cap. Never 0.0.0.0/0.
+  # edge mode: the ingress controller's pod addresses (an address or CIDR, or a comma-separated list of them), the only
+  # peers Keycloak takes X-Forwarded-For from (KC_PROXY_TRUSTED_ADDRESSES); blank counts as unset. Required for
+  # stig.cardClaim.enabled in edge mode: card claims are capped per client address, and an untrusted header would let a
+  # client reset the cap. Never 0.0.0.0/0. And with stig.cardClaim.enabled, the ingress-nginx controller must keep
+  # use-forwarded-headers and compute-full-forwarded-for false (their defaults), or set proxy-real-ip-cidr to the trusted
+  # load balancer only: either setting on, with the default proxy-real-ip-cidr (0.0.0.0/0), passes the client's own
+  # X-Forwarded-For through as the first entry.
   proxyTrustedAddresses: ""
 
 stig:

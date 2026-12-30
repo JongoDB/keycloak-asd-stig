@@ -2280,6 +2280,17 @@ class OfflineKC:
         rest = parts[2:]
         if not rest:
             return e
+        if rest[0] == "clients" and len(rest) == 5 and rest[2] == "roles" and rest[4] == "composites":
+            # a client role's composites: the role from roles.client[<clientId>] (the export keys client roles by clientId)
+            cid = next((c.get("clientId") for c in e.get("clients", []) if c.get("id") == rest[1]), None)
+            role = next((r for r in (e.get("roles", {}).get("client", {}) or {}).get(cid, []) if r.get("name") == rest[3]), None)
+            if role is None:
+                if ok404:
+                    return None
+                raise KCError("offline: role %s of client %s not in the export 404 " % (rest[3], rest[1]))
+            comp = role.get("composites") or {}
+            return [{"name": n} for n in comp.get("realm", [])] + \
+                   [{"name": n} for names in (comp.get("client") or {}).values() for n in names]
         if rest[0] == "clients":
             cl = e.get("clients", [])
             if "clientId" in qs:
@@ -2295,6 +2306,10 @@ class OfflineKC:
             if not names and isinstance(e.get("defaultRoles"), list):   # older/hand-written export format
                 names = e["defaultRoles"]
             return [{"name": n} for n in names]
+        if rest == ["identity-provider", "instances"]:
+            return e.get("identityProviders", [])
+        if rest[:2] == ["identity-provider", "instances"] and len(rest) == 4 and rest[3] == "mappers":
+            return [m for m in e.get("identityProviderMappers", []) if m.get("identityProviderAlias") == rest[2]]
         if rest == ["default-default-client-scopes"]:
             return [{"name": n} for n in e.get("defaultDefaultClientScopes", [])]
         if rest == ["authentication", "required-actions"]:
