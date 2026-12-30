@@ -555,7 +555,7 @@ final class AccountsPolicy {
             if (!(o instanceof String s)) return domainsRefused("every entry must be a string");
             String x = s.trim().toLowerCase(java.util.Locale.ROOT);
             if (x.isEmpty()) return domainsRefused("an entry is blank");
-            String shown = "\"" + s.trim() + "\"";
+            String shown = "\"" + shownEntry(s.trim()) + "\"";
             if (!DOMAIN_ENTRY.matcher(x).matches())
                 return domainsRefused(shown + " is not a domain: letters, digits, hyphens and dots only, and a leading dot for the domain and everything under it");
             String bare = x.startsWith(".") ? x.substring(1) : x;
@@ -596,10 +596,26 @@ final class AccountsPolicy {
         return userManager && !accountOperator && directMember;
     }
     /** An entry as a refusal shows it (in the answer and the audit line). */
-    static String shownEntry(String s) { return s; }
+    static String shownEntry(String s) {
+        StringBuilder b = new StringBuilder();
+        for (int cp : s.codePoints().toArray()) {
+            if (cp == '\n') b.append("\\n");
+            else if (cp == '\r') b.append("\\r");
+            else if (cp == '\t') b.append("\\t");
+            else if (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT) b.append('?');
+            else b.appendCodePoint(cp);
+        }
+        String m = maskDigitRuns(b.toString());
+        return m.codePointCount(0, m.length()) <= SHOWN_MAX ? m : m.substring(0, m.offsetByCodePoints(0, SHOWN_MAX)) + "...";
+    }
+    /** The most characters of an entry a refusal shows. */
+    static final int SHOWN_MAX = 64;
     /** The caller is an IdP user manager by the role catalogue: a DIRECT member of /roles/idp-user-manager or
      *  /roles/idp-admin (query-users alone is also an auditor's and an application manager's). */
-    static boolean settingsPrerequisite(java.util.List<java.util.List<String>> directGroupPaths) { return false; }
+    static boolean settingsPrerequisite(java.util.List<java.util.List<String>> directGroupPaths) {
+        return directGroupPaths.stream().anyMatch(p -> p.equals(java.util.List.of("roles", "idp-user-manager"))
+                || p.equals(java.util.List.of("roles", "idp-admin")));
+    }
     static final int SETTINGS_WRITES_PER_HOUR = 20, SETTINGS_READS_PER_MINUTE = 60;
     /** The settings write limit: never raised by classroom mode (that is for a class's account work, not realm settings). */
     static int settingsWriteLimit(Long classroomUntilMs, long nowMs) { return SETTINGS_WRITES_PER_HOUR; }

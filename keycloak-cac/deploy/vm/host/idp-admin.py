@@ -3822,6 +3822,9 @@ def admin_role_args(roles):
 def apply_roles(kc, u, roles, st):
     """Join /roles groups FIRST and put the account under the administrators' permission in the same call, then the
     application roles (directly for an administrator, through the /<client>/<ROLE> group for anyone else)."""
+    why = settings_role_refusal(roles, admin_paths(kc, u["id"]))
+    if why:
+        sys.exit("REFUSED: " + why)
     paths = ["/roles/" + r if not r.startswith("/") else r for r in admin_role_args(roles)]
     groups = [group_by_path(kc, p_) or sys.exit("no group %s (run roles-setup)" % p_) for p_ in paths]
     if groups:
@@ -3878,6 +3881,9 @@ CREATED_BY = "stig_created_by"      # set by stig-accounts on accounts a delegat
 def promote_or_pend(kc, u, roles, st, reset, lifespan=43200, email=None, clear=False):
     """The promotion rule, shared by grant, invite and promote. Returns 'promoted' or 'pending'; raises/exits if refused."""
     uid = u["id"]
+    why = settings_role_refusal(roles, admin_paths(kc, uid))
+    if why:
+        sys.exit("REFUSED: " + why)
     if is_service_account(kc, u):
         sys.exit("REFUSED: %s is a client's service account: service accounts are never administrators (use a person's "
                  "account)" % u["username"])
@@ -3952,9 +3958,6 @@ def cmd_grant(a):
                 sys.exit("REFUSED: %s is for %s's %s holders only, granted together: grant %s %s %s:%s. Holding %s:%s only "
                          "through the /%s/%s group does not count: the application's own delegate can write that group"
                          % (app_manager_role(app), app, need, a.username, app_manager_role(app), app, need, app, need, app, need))
-    why = settings_role_refusal(a.roles, admin_paths(kc, u["id"]))
-    if why:
-        sys.exit("REFUSED: " + why)
     entry = load_allowlist().get(u["id"])
     want = {"/roles/" + r if not r.startswith("/") else r for r in admin_role_args(a.roles)}
     already = bool(entry) and want <= set(entry.get("roles") or []) and is_admin(kc, u["id"])     # nothing new
@@ -4073,6 +4076,9 @@ def cmd_invite(a):
         sys.exit("REFUSED: %s already exists" % a.username)
     first, last = (a.first or a.username.split(".")[0].title()), (a.last or a.username.split(".", 1)[1].title())
     roles = [r for r in a.groups.split(",") if r]
+    why = settings_role_refusal(roles, [])                 # a new account holds no role yet
+    if why:
+        sys.exit("REFUSED: " + why)
     # Entra-bound and not an administrator: Entra is the sign-in (its MFA is the tenant's); a password and a TOTP
     # would be a second, unused way in. An administrator invite keeps the set-up link (it is promoted only after
     # enrolling a second factor through it).

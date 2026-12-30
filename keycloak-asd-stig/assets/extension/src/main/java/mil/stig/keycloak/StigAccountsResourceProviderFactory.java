@@ -809,10 +809,14 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
         private boolean settingAllowed(String name) {
             UserModel cu = auth.adminAuth().getUser();
             String group = AccountsPolicy.SETTINGS_GROUPS.get(name);
-            boolean member = cu != null && cu.getServiceAccountClientLink() == null && group != null
-                    && cu.getGroupsStream().anyMatch(gr -> List.of("roles", group).equals(pathOf(gr)));
-            boolean ok = AccountsPolicy.settingsAllowed(opsApps == null, opsApps != null, member);
-            if (!ok) refused(name, opsApps != null ? "only an IdP user manager" : "not a direct member of /roles/" + group);
+            List<List<String>> direct = cu == null || cu.getServiceAccountClientLink() != null ? List.of()
+                    : cu.getGroupsStream().map(StigAccountsResourceProviderFactory::pathOf).collect(Collectors.toList());
+            boolean member = group != null && direct.contains(List.of("roles", group));
+            // an IdP user manager by the role catalogue, not only by query-users (an auditor's and an app manager's too)
+            boolean userManager = opsApps == null && AccountsPolicy.settingsPrerequisite(direct);
+            boolean ok = AccountsPolicy.settingsAllowed(userManager, opsApps != null, member);
+            if (!ok) refused(name, opsApps != null || !userManager ? "only an IdP user manager (a direct member of /roles/idp-user-manager or /roles/idp-admin)"
+                    : "not a direct member of /roles/" + group);
             return ok;
         }
 
