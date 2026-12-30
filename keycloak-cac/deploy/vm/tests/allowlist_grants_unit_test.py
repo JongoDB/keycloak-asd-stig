@@ -108,6 +108,15 @@ got, _ = granted(["idp-auditor"])
 check("guard: once the account is no longer in the settings group, the next grant no longer records it",
       SET not in (got or []), got)
 
+# a /roles group the account was put in by hand (here an application's user-manager group, whose roles the grant
+# already vets, so the grant goes ahead) is not written into the record as granted
+APPUM = "/roles/app-a-user-manager"; IDS[APPUM] = "44444444-4444-4444-8444-444444444444"
+LIVE[IDS[APPUM]] = {"query-users", "query-groups"}
+MEMBER.add(APPUM)
+got, _ = granted(["idp-auditor"])
+check("guard: a /roles group the account was put in by hand is not recorded as granted", APPUM not in (got or []), got)
+MEMBER.discard(APPUM)
+
 n = sum(res)
 print("\n%d/%d passed" % (n, len(res)))
 raise SystemExit(0 if n == len(res) else 1)
