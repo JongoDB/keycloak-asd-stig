@@ -63,6 +63,12 @@ LIVE[IDS[SET]] = {"manage-users"}
 check("if the settings group is later given manage-users, its member is over its entry (contained, not vetted)",
       M.classify({"query-users", "query-groups", "manage-users"}, items, lambda gid: M.group_live(None, gid)) == M.OVER_ENTRY, items)
 LIVE[IDS[SET]] = set()
+# ... and one that already carries a role when it is granted is still left out by name (never vetted by the grant)
+LIVE[IDS[SET]] = {"manage-users"}
+items = M.entry_items(entry([UM, SET]))
+check("a settings group carrying manage-users when granted still leaves no grant: its member is over its entry",
+      M.classify({"query-users", "query-groups", "manage-users"}, items, lambda gid: M.group_live(None, gid)) == M.OVER_ENTRY, items)
+LIVE[IDS[SET]] = set()
 
 # the rule this keeps: a real administrator group with no roles now is still refused at publish
 LIVE[IDS[AUD]] = set()
