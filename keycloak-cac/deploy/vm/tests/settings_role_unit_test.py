@@ -34,6 +34,31 @@ for label, roles, held, refused in (
           (why is not None and G in why) if refused else why is None, why)
 check("a grant naming no settings group: never refused here", M.settings_role_refusal(["idp-auditor"], []) is None)
 
+# the grant command itself refuses before it writes anything (an account that is no user manager)
+import argparse
+class GK:
+    def __init__(self): self.writes = []
+    def api(self, method, path, obj=None, ok=(200, 201, 204), ok404=False):
+        if method != "GET":
+            self.writes.append((method, path)); return None
+        return []
+gk = GK()
+saved = (M.KC, M.user, M.admin_paths, M.load_state)
+M.KC = lambda: gk
+M.user = lambda kc, name: {"id": "u9", "username": name}
+M.admin_paths = lambda kc, uid: []
+M.load_state = lambda: {"pending": {}}
+try:
+    M.cmd_grant(argparse.Namespace(username="someone", roles=[G], reset_credentials=False, email=None, clear_bindings=False))
+    r = None
+except SystemExit as e:
+    r = e
+except Exception as e:            # went past the refusal into a Keycloak call the fake does not answer
+    r = e
+M.KC, M.user, M.admin_paths, M.load_state = saved
+check("grant %s to an account that is no user manager: the command is REFUSED before any write" % G,
+      isinstance(r, SystemExit) and "REFUSED" in str(r) and G in str(r) and not gk.writes, (str(r)[:100], gk.writes))
+
 # the stale-application report (removed_apps) never takes the group, or an allowlist entry naming it, for an application's
 class K:
     def api(self, method, path, obj=None, ok=(200, 201, 204), ok404=False):
