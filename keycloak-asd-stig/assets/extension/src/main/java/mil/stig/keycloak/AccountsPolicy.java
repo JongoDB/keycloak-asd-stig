@@ -598,14 +598,16 @@ final class AccountsPolicy {
     /** An entry as a refusal shows it (in the answer and the audit line). */
     static String shownEntry(String s) {
         StringBuilder b = new StringBuilder();
-        for (int cp : s.codePoints().toArray()) {
+        // digit runs are masked first, so the escapes below (whose digits are not the entry's) are never masked
+        for (int cp : maskDigitRuns(s).codePoints().toArray()) {
             if (cp == '\n') b.append("\\n");
             else if (cp == '\r') b.append("\\r");
             else if (cp == '\t') b.append("\\t");
+            else if (cp == 0x2028 || cp == 0x2029) b.append(String.format("\\u%04x", cp));   // line and paragraph separators
             else if (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT) b.append('?');
             else b.appendCodePoint(cp);
         }
-        String m = maskDigitRuns(b.toString());
+        String m = b.toString();
         return m.codePointCount(0, m.length()) <= SHOWN_MAX ? m : m.substring(0, m.offsetByCodePoints(0, SHOWN_MAX)) + "...";
     }
     /** The most characters of an entry a refusal shows. */
