@@ -44,13 +44,38 @@ has   "chart passthrough, cardClaim on: STIG_CARD_CLAIM_ALLOWED is true" "$p" 'S
 e=$(render "${edge[@]}" --set ingress.proxyTrustedAddresses=10.42.0.0/16)
 has   "chart edge: KC_PROXY_TRUSTED_ADDRESSES is the value given" "$e" 'KC_PROXY_TRUSTED_ADDRESSES, value: "10.42.0.0/16"'
 hasnt "chart passthrough: no KC_PROXY_TRUSTED_ADDRESSES" "$d" 'KC_PROXY_TRUSTED_ADDRESSES'
-if out=$(helm template t "$C" "${edge[@]}" --set stig.cardClaim.enabled=true 2>&1); then
-  bad "chart edge, cardClaim on, no proxyTrustedAddresses: rendered"
-else pass "chart refuses edge with cardClaim on and no proxyTrustedAddresses ($(echo "$out" | grep -o 'proxyTrustedAddresses[^.]*' | head -1))"; fi
+# a refusal counts only with ITS message: any other render error (a typo, a missing value) is not this refusal
+refused() {   # $1 = case name, the rest = --set arguments
+  local name="$1"; shift
+  if out=$(helm template t "$C" "$@" 2>&1); then bad "$name: rendered"
+  elif echo "$out" | grep -q 'stig.cardClaim.enabled in edge mode needs ingress.proxyTrustedAddresses'; then pass "$name"
+  else bad "$name: refused, but not for the trusted addresses ($(echo "$out" | head -1 | cut -c1-120))"; fi
+}
+refused "chart refuses edge with cardClaim on and no proxyTrustedAddresses" "${edge[@]}" --set stig.cardClaim.enabled=true
+refused "chart refuses edge with cardClaim on and a blank proxyTrustedAddresses" "${edge[@]}" --set stig.cardClaim.enabled=true --set 'ingress.proxyTrustedAddresses=  '
+ok=$(render "${edge[@]}" --set stig.cardClaim.enabled=true --set ingress.proxyTrustedAddresses=10.42.0.0/16)
+has   "chart edge, cardClaim on, trusted addresses given: renders, claims allowed" "$ok" 'STIG_CARD_CLAIM_ALLOWED, value: "true"'
+has   "chart edge, cardClaim on, trusted addresses given: renders them" "$ok" 'KC_PROXY_TRUSTED_ADDRESSES, value: "10.42.0.0/16"'
+blank=$(render "${edge[@]}" --set 'ingress.proxyTrustedAddresses=  ')
+hasnt "chart edge, cardClaim off, a blank proxyTrustedAddresses: no KC_PROXY_TRUSTED_ADDRESSES rendered" "$blank" 'KC_PROXY_TRUSTED_ADDRESSES'
 if helm template t "$C" "${edge[@]}" >/dev/null 2>&1; then pass "chart edge with cardClaim off and no proxyTrustedAddresses still renders"
 else bad "chart edge with cardClaim off and no proxyTrustedAddresses refused"; fi
-notes=$(cat "$C/templates/NOTES.txt" 2>/dev/null)
-has   "chart NOTES warns when edge mode has no proxyTrustedAddresses" "$notes" 'proxyTrustedAddresses'
+# NOTES as helm renders them. helm template skips NOTES.txt and a dry-run install needs a cluster on some helm
+# versions, so render a scratch copy of the chart where NOTES.txt's text is a ConfigMap's value; plain helm template
+# then renders it exactly as NOTES (same values, same template functions). "rendered" proves the render happened, so
+# a case that expects no warning cannot pass on empty output.
+ND=$(mktemp -d); trap 'rm -rf "${ND:?}"' EXIT
+cp -r "$C" "$ND/chart"
+{ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: notes-check}\ndata:\n  notes: |\n    rendered\n'
+  sed 's/^/    /' "$C/templates/NOTES.txt"; } > "$ND/chart/templates/zz-notes-check.yaml"
+notes() { helm template t "$ND/chart" "$@" --show-only templates/zz-notes-check.yaml 2>&1; }
+n1=$(notes "${edge[@]}")
+has   "chart NOTES (rendered) warn when edge mode has no proxyTrustedAddresses" "$n1" 'WARNING: edge mode without ingress.proxyTrustedAddresses'
+n2=$(notes "${edge[@]}" --set ingress.proxyTrustedAddresses=10.42.0.0/16)
+has   "chart NOTES (rendered) render when proxyTrustedAddresses is given" "$n2" '    rendered'
+hasnt "chart NOTES (rendered) do not warn when proxyTrustedAddresses is given" "$n2" 'WARNING: edge mode without'
+n3=$(notes "${edge[@]}" --set 'ingress.proxyTrustedAddresses=  ')
+has   "chart NOTES (rendered) warn when proxyTrustedAddresses is blank" "$n3" 'WARNING: edge mode without ingress.proxyTrustedAddresses'
 
 [ "$fail" = 0 ] && echo "all passed" || echo "FAILED"
 exit "$fail"

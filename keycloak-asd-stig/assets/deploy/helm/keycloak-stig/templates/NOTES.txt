@@ -1,4 +1,4 @@
-{{- if and (eq .Values.ingress.mode "edge") (not .Values.ingress.proxyTrustedAddresses) }}
+{{- if and (eq .Values.ingress.mode "edge") (not (include "kcs.trustedAddresses" .)) }}
 WARNING: edge mode without ingress.proxyTrustedAddresses. Keycloak takes X-Forwarded-For from ANY peer, so a client
 can choose the address Keycloak logs and limits by. Set ingress.proxyTrustedAddresses to the ingress controller's pod
 addresses (never 0.0.0.0/0). Card claims (stig.cardClaim.enabled) refuse to render until it is set.

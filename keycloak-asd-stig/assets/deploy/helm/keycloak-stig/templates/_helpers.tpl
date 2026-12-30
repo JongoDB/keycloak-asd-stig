@@ -45,3 +45,7 @@ capabilities: {drop: [ALL]}
 - {name: automation, mountPath: /run/secrets/automation, readOnly: true}
 - {name: tmp, mountPath: /tmp}
 {{- end -}}
+{{/* ingress.proxyTrustedAddresses trimmed: a blank value counts as none (never trusted, never rendered). */}}
+{{- define "kcs.trustedAddresses" -}}
+{{- default "" .Values.ingress.proxyTrustedAddresses | toString | trim -}}
+{{- end -}}

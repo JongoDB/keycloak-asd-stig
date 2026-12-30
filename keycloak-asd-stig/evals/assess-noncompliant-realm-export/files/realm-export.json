@@ -27,6 +27,7 @@
   "browserFlow": "browser",
   "directGrantFlow": "direct grant",
   "defaultRoles": ["offline_access", "uma_authorization"],
+  "roles": {"realm": [{"name": "offline_access", "composite": false}, {"name": "uma_authorization", "composite": false}], "client": {}},
   "browserSecurityHeaders": {
     "xFrameOptions": "SAMEORIGIN",
     "contentSecurityPolicy": "frame-src 'self'; frame-ancestors 'self'; object-src 'none';",
