@@ -59,6 +59,32 @@ M.KC, M.user, M.admin_paths, M.load_state = saved
 check("grant %s to an account that is no user manager: the command is REFUSED before any write" % G,
       isinstance(r, SystemExit) and "REFUSED" in str(r) and G in str(r) and not gk.writes, (str(r)[:100], gk.writes))
 
+# the other ways a /roles group is given (invite, a pending promotion, apply_roles): the same refusal, before any write
+def attempt(fn):
+    try:
+        fn(); return None
+    except SystemExit as e:
+        return e
+    except Exception as e:            # went past the refusal into a Keycloak call the fake does not answer
+        return e
+saved = (M.KC, M.user, M.admin_paths, M.load_state)
+M.admin_paths = lambda kc, uid: []
+M.user = lambda kc, name: {"id": "u9", "username": name}
+gi = GK(); M.KC = lambda: gi
+r = attempt(lambda: M.cmd_invite(argparse.Namespace(username="jane.doe", email="jane.doe@example.org", first=None, last=None,
+                                                    groups=G, edipi=None, entra_oid=None, lifespan=3600)))
+check("invite with %s, no user-manager role: REFUSED, naming the group, and no account created" % G,
+      isinstance(r, SystemExit) and "REFUSED" in str(r) and G in str(r) and not gi.writes, (str(r)[:100], gi.writes))
+gp = GK()
+r = attempt(lambda: M.promote_or_pend(gp, {"id": "u9", "username": "someone"}, [G], {"pending": {}, "reset_at": {}}, reset=False))
+check("a promotion to %s for an account that is no user manager: REFUSED, naming the group, before any write" % G,
+      isinstance(r, SystemExit) and "REFUSED" in str(r) and G in str(r) and not gp.writes, (str(r)[:100], gp.writes))
+ga = GK()
+r = attempt(lambda: M.apply_roles(ga, {"id": "u9", "username": "someone"}, [G], {"pending": {}, "reset_at": {}}))
+check("apply_roles with %s for an account that is no user manager: REFUSED, naming the group, before any write" % G,
+      isinstance(r, SystemExit) and "REFUSED" in str(r) and G in str(r) and not ga.writes, (str(r)[:100], ga.writes))
+M.KC, M.user, M.admin_paths, M.load_state = saved
+
 # the stale-application report (removed_apps) never takes the group, or an allowlist entry naming it, for an application's
 class K:
     def api(self, method, path, obj=None, ok=(200, 201, 204), ok404=False):

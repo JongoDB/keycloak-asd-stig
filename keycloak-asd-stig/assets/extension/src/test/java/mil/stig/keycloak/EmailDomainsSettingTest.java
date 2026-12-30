@@ -97,6 +97,31 @@ public final class EmailDomainsSettingTest {
         t("a user manager who is also an account operator, a member: refused (an app-scoped token)", AccountsPolicy.settingsAllowed(true, true, true), false);
         t("nobody: refused", AccountsPolicy.settingsAllowed(false, false, false), false);
 
+        // what a refusal shows of an entry: short, one line, no digit run an EDIPI could be (it is logged and answered)
+        String nl = refusal(l("x\nSTIG-ACCOUNTS forged.org"));
+        t("a refused entry with a newline: the reason holds no newline or carriage return",
+                nl != null && nl.indexOf('\n') < 0 && nl.indexOf('\r') < 0, true);
+        String dg = refusal(l("x 1234567890.org"));
+        t("a refused entry with a ten-digit run: the reason holds no run of ten digits",
+                dg != null && !dg.matches("(?s).*[0-9]{10}.*"), true);
+        String lng = refusal(l("*" + "a".repeat(300) + ".org"));
+        t("a refused 300-character entry: the reason shows at most 64 characters of it",
+                lng != null && !lng.contains("a".repeat(65)), true);
+        t("shownEntry: a newline is escaped, not dropped", AccountsPolicy.shownEntry("a\nb"), "a\\nb");
+        t("shownEntry: an ordinary entry is shown as is", AccountsPolicy.shownEntry("*.mil"), "*.mil");
+
+        // the prerequisite, by the role catalogue: direct membership of /roles/idp-user-manager or /roles/idp-admin
+        t("prerequisite: a direct member of /roles/idp-user-manager", AccountsPolicy.settingsPrerequisite(
+                List.of(List.of("roles", "idp-user-manager"), List.of("roles", "idp-email-domains-manager"))), true);
+        t("prerequisite: a direct member of /roles/idp-admin", AccountsPolicy.settingsPrerequisite(List.of(List.of("roles", "idp-admin"))), true);
+        t("prerequisite: an auditor only (holds query-users too): refused", AccountsPolicy.settingsPrerequisite(
+                List.of(List.of("roles", "idp-auditor"), List.of("roles", "idp-email-domains-manager"))), false);
+        t("prerequisite: an application's user manager only (holds query-users too): refused",
+                AccountsPolicy.settingsPrerequisite(List.of(List.of("roles", "app-a-user-manager"))), false);
+        t("prerequisite: a group of that name elsewhere in the tree: refused",
+                AccountsPolicy.settingsPrerequisite(List.of(List.of("app-a", "idp-user-manager"))), false);
+        t("prerequisite: no groups: refused", AccountsPolicy.settingsPrerequisite(List.of()), false);
+
         System.out.printf("EmailDomainsSettingTest: %d/%d passed%n", run - failed, run);
         if (failed > 0) System.exit(1);
     }

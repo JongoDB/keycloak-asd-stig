@@ -595,6 +595,11 @@ final class AccountsPolicy {
     static boolean settingsAllowed(boolean userManager, boolean accountOperator, boolean directMember) {
         return userManager && !accountOperator && directMember;
     }
+    /** An entry as a refusal shows it (in the answer and the audit line). */
+    static String shownEntry(String s) { return s; }
+    /** The caller is an IdP user manager by the role catalogue: a DIRECT member of /roles/idp-user-manager or
+     *  /roles/idp-admin (query-users alone is also an auditor's and an application manager's). */
+    static boolean settingsPrerequisite(java.util.List<java.util.List<String>> directGroupPaths) { return false; }
     static final int SETTINGS_WRITES_PER_HOUR = 20, SETTINGS_READS_PER_MINUTE = 60;
     /** The settings write limit: never raised by classroom mode (that is for a class's account work, not realm settings). */
     static int settingsWriteLimit(Long classroomUntilMs, long nowMs) { return SETTINGS_WRITES_PER_HOUR; }
