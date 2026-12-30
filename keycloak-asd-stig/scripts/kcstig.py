@@ -513,6 +513,10 @@ def render(p, extension=True):
 # --------------------------------------------------------------------------------------------
 # Keycloak Admin REST client
 # --------------------------------------------------------------------------------------------
+class NotInExport(Exception):
+    """Offline only: the realm export does not hold what a check reads (a partial export leaves out what it was not
+    asked for). A check that can still be judged by hand catches it and reports manual; anywhere else assess stops."""
+
 class KCError(Exception):
     pass
 
@@ -1386,14 +1390,22 @@ class Checker:
         # incoming identity over the one an administrator recorded.
         binds = {x["name"].lower() for x in up["attributes"] if "cac-identity-guard" in (x.get("validations") or {})
                  and str((x["validations"]["cac-identity-guard"] or {}).get("unique", "true")).lower() != "false"}
-        bad = []
+        bad, missing = [], None
         for idp in self.kc.api("GET", "/realms/%s/identity-provider/instances" % q(self.realm)) or []:
-            for mp in self.kc.api("GET", "/realms/%s/identity-provider/instances/%s/mappers" % (q(self.realm), q(idp["alias"]))) or []:
+            try:
+                mps = self.kc.api("GET", "/realms/%s/identity-provider/instances/%s/mappers" % (q(self.realm), q(idp["alias"]))) or []
+            except NotInExport as x:
+                missing = str(x); break
+            for mp in mps:
                 for k in ("user.attribute", "attribute", "attribute.name"):
                     if ((mp.get("config") or {}).get(k) or "").strip().lower() in binds:
                         bad.append("%s/%s -> %s" % (idp["alias"], mp["name"], mp["config"][k]))
-        self.res("idp.no_mapper_writes_identity_binding", not bad,
-                 "identity-binding attributes %s; identity-provider mappers writing one: %s" % (sorted(binds), bad or "none"))
+        if missing:
+            self.res("idp.no_mapper_writes_identity_binding", "manual",
+                     "identity-binding attributes %s; %s: check each provider's mappers by hand" % (sorted(binds), missing))
+        else:
+            self.res("idp.no_mapper_writes_identity_binding", not bad,
+                     "identity-binding attributes %s; identity-provider mappers writing one: %s" % (sorted(binds), bad or "none"))
         self.check_idp_mfa_trust()
         self.check_flows()
         self.check_policies()
@@ -2297,12 +2309,16 @@ class OfflineKC:
             return [{"name": n} for n in comp.get("realm", [])] + \
                    [{"name": n} for names in (comp.get("client") or {}).values() for n in names]
         if rest[0] == "clients":
-            cl = e.get("clients", [])
+            if "clients" not in e:
+                raise KCError("offline: clients are not in the export (export with clients)")
+            cl = e["clients"]
             if "clientId" in qs:
                 return [c for c in cl if c.get("clientId") == qs["clientId"][0]]
             return cl
         if rest[:1] == ["roles"] and len(rest) == 1:
-            return e.get("roles", {}).get("realm", [])
+            if "roles" not in e:
+                raise KCError("offline: roles are not in the export (export with groups and roles)")
+            return e["roles"].get("realm", [])
         if rest[:1] == ["roles"] and rest[-1] == "composites":
             dr = rest[1]
             roles = {r["name"]: r for r in e.get("roles", {}).get("realm", [])}
@@ -2314,7 +2330,9 @@ class OfflineKC:
         if rest == ["identity-provider", "instances"]:
             return e.get("identityProviders", [])
         if rest[:2] == ["identity-provider", "instances"] and len(rest) == 4 and rest[3] == "mappers":
-            return [m for m in e.get("identityProviderMappers", []) if m.get("identityProviderAlias") == rest[2]]
+            if "identityProviderMappers" not in e:
+                raise NotInExport("identity-provider mappers are not in the export")
+            return [m for m in e["identityProviderMappers"] if m.get("identityProviderAlias") == rest[2]]
         if rest == ["default-default-client-scopes"]:
             return [{"name": n} for n in e.get("defaultDefaultClientScopes", [])]
         if rest == ["authentication", "required-actions"]:
@@ -2339,7 +2357,10 @@ class OfflineKC:
         if rest == ["workflows"]:
             raise KCError("offline: workflows are not part of realm exports 404 ")
         if rest == ["users"]:
-            return e.get("users", [])
+            if "users" not in e:
+                raise KCError("offline: users are not in the export (the admin console's partial export never includes "
+                              "them: export the realm with kc.sh export)")
+            return e["users"]
         raise KCError("offline: unsupported %s" % path)
 
 def cmd_assess(a):
@@ -2362,7 +2383,9 @@ def cmd_assess(a):
             "theme": set(), "workflows": False, "event_types": ev, "version": exports[0].get("keycloakVersion", "export"),
             "crypto": {}, "info": {}}
     if not has_admin:
-        kc.ex[kc.admin_realm] = dict(exports[0], realm=kc.admin_realm)   # judge combined checks on the app realm only
+        # judge combined checks on the app realm only; its master.* results are replaced by "manual" below, so the stand-in
+        # carries an empty users list (no admin export was given, so there is nothing to miss)
+        kc.ex[kc.admin_realm] = dict(exports[0], realm=kc.admin_realm, users=exports[0].get("users", []))
     ch = Checker(kc, p, caps, None)
     results = ch.run()
     for k in list(results):

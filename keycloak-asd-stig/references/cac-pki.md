@@ -89,9 +89,9 @@ resolved for the connection, never a header. So:
 - with `proxy-headers` set, that address is only as good as the proxy's `X-Forwarded-For`: overwrite it, and set
   `proxy-trusted-addresses`, or a client can name its own address and reset its cap. Behind the ingress-nginx
   controller (the keycloak-stig chart's edge mode) that also means the controller's own settings: keep
-  `use-forwarded-headers` and `compute-full-forwarded-for` false (their defaults), or set `proxy-real-ip-cidr` to the
-  trusted load balancer only. Either setting on, with the default `proxy-real-ip-cidr` (0.0.0.0/0), passes the
-  client's own `X-Forwarded-For` through as the first entry;
+  `use-forwarded-headers` and `enable-real-ip` false (the defaults). If `use-forwarded-headers` must be on (behind an
+  L7 load balancer), set `proxy-real-ip-cidr` to that load balancer only, and keep `compute-full-forwarded-for` false:
+  with it on, the controller appends to the client's own `X-Forwarded-For` instead of replacing it;
 - with a proxy in front and `proxy-headers` NOT set, every client has the proxy's address, so everyone behind it
   shares one cap: more refusals, never more claims. Either tell Keycloak to trust that proxy (both settings above),
   or accept the shared cap;
