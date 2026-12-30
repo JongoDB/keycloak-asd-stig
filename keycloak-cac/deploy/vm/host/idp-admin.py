@@ -3845,7 +3845,12 @@ def apply_roles(kc, u, roles, st):
             sys.exit("REFUSED: %s already holds realm-management roles nobody vetted (%s): revoke them first "
                      "(idp-admin.py revoke %s), then grant" % (u["username"], sorted(extra), u["username"]))
         try:
-            allowlist_put(kc, u, [g["path"] for g in grants], rm=expected, grants=grants)
+            # the record of what was granted: the vetted grants, plus every settings group (no grant of its own, see
+            # make_grants) granted now or still held - one taken away by hand is not recorded again
+            held_settings = [p_ for p_ in admin_paths(kc, u["id"]) if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()]
+            recorded = sorted({g["path"] for g in grants} | {p_ for p_ in paths if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()}
+                              | set(held_settings))
+            allowlist_put(kc, u, recorded, rm=expected, grants=grants)
             for g in groups:
                 kc.api("PUT", "/users/%s/groups/%s" % (u["id"], g["id"]))
             if not rm_roles(kc, u["id"]) <= expected:
@@ -4744,6 +4749,8 @@ def migrate_entry(kc, e):
         return False
     rec = set(e.get("rm_roles") or [])
     gr = []
+    # A settings group in `roles` would become an empty grant here, which publish_allowlist refuses. Not reachable
+    # today: settings groups came after grant snapshots, and every writer since gives an entry its grants.
     for p_ in [x for x in e.get("roles") or [] if isinstance(x, str) and x.startswith("/")]:
         g = group_by_path(kc, p_)
         if g:
