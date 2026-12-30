@@ -2283,7 +2283,12 @@ class OfflineKC:
         if rest[0] == "clients" and len(rest) == 5 and rest[2] == "roles" and rest[4] == "composites":
             # a client role's composites: the role from roles.client[<clientId>] (the export keys client roles by clientId)
             cid = next((c.get("clientId") for c in e.get("clients", []) if c.get("id") == rest[1]), None)
-            role = next((r for r in (e.get("roles", {}).get("client", {}) or {}).get(cid, []) if r.get("name") == rest[3]), None)
+            client_roles = (e.get("roles") or {}).get("client") or {}
+            if cid not in client_roles:
+                # the export holds no roles for this client (e.g. a partial export without groups and roles): not a
+                # 404 - answering "no role" would let a check pass on data it never saw
+                raise KCError("offline: client roles of %s are not in the export (export with groups and roles)" % cid)
+            role = next((r for r in client_roles[cid] if r.get("name") == rest[3]), None)
             if role is None:
                 if ok404:
                     return None
