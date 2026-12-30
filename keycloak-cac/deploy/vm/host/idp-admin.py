@@ -4725,9 +4725,14 @@ def group_live(kc, gid, cache=None):
     return out
 
 def make_grants(kc, paths, cache=None):
-    """[{id, path, roles}] for granted /roles groups: the group by ID and a snapshot of what it carries now."""
+    """[{id, path, roles}] for granted /roles groups: the group by ID and a snapshot of what it carries now. A settings
+    group (SETTINGS_ROLE_GROUPS) carries no realm-management role by design, so it is no grant for the gate to vet: it
+    is left out (the entry's `roles` still records it), and publish_allowlist keeps refusing an empty grant, which then
+    can only be an administrator group that has lost its roles."""
     out = []
     for p_ in sorted(set(paths)):
+        if p_.startswith("/roles/") and p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values():
+            continue
         g = group_by_path(kc, p_) or sys.exit("no group %s (run roles-setup)" % p_)
         out.append({"id": g["id"], "path": p_, "roles": sorted(group_live(kc, g["id"], cache) or [])})
     return out
