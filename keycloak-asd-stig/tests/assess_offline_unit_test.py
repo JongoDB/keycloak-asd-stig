@@ -6,6 +6,7 @@ what each export holds. Keeps going after a failure; prints PASS/FAIL lines and 
 import copy, json, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+last_err = ""   # the last assess run's last stderr line
 KCSTIG = os.path.join(HERE, "..", "scripts", "kcstig.py")
 run = failed = 0
 
@@ -70,6 +71,8 @@ def assess(name, export):
                        capture_output=True, text=True, timeout=120)
     res = os.path.join(out, "realm-one-asd-stig-assessment-results.json")
     checks = json.load(open(res))["checks"] if p.returncode == 0 and os.path.exists(res) else {}
+    global last_err
+    last_err = (p.stderr.strip().splitlines() or [""])[-1]
     if p.returncode != 0:
         print("      %s: rc %d, %s" % (name, p.returncode, (p.stderr.strip().splitlines() or ["?"])[-1][:160]))
     return p.returncode, checks
@@ -113,6 +116,12 @@ norole["roles"]["client"]["account"] = [r for r in norole["roles"]["client"]["ac
 rc, nr = assess("no-manage-account", norole)
 t("an account client without a manage-account role: assess finishes and the link check passes",
   rc == 0 and status(nr, "realm.no_self_service_idp_link") == "pass")
+
+noroles = variant(link=False)
+del noroles["roles"]
+rc, nro = assess("no-roles", noroles)
+t("an export without client roles: the self-service link check never passes; assess says the roles are not in the export",
+  status(nro, "realm.no_self_service_idp_link") != "pass" and rc != 0 and "not in the export" in last_err)
 
 rc, none = assess("no-idp", variant(link=False, idp=False))
 t("assess finishes on an export with no identity provider", rc == 0 and bool(none))
