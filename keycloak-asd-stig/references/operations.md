@@ -111,6 +111,37 @@ page (OTP, required actions). The password page's link comes from a `dod-stig` o
 
 ## 8. Delegated account creation: allowed e-mail domains (stig-accounts)
 
+### Changing the allowed domains from an application page (`stig-accounts/settings/email-domains`)
+
+An IdP user manager can read and change the realm's `stig.accounts.email-domains` from an application's admin page:
+- `GET stig-accounts/settings/email-domains` answers `{"domains": [...], "version": "<sha256>", "default": true|false,
+  "overridden_by": ["<clientId>", ...]}`. `default` means the attribute is unset (`.mil` applies). `overridden_by` names
+  clients whose own attribute wins over the realm's for their callers.
+- `PUT stig-accounts/settings/email-domains` with `{"domains": [...], "version": "<the version read>"}`:
+  - 200 with the new value;
+  - 409 when the stored value changed since that read (nothing is written);
+  - 400 naming the first bad entry;
+  - 403 when the caller may not, 429 over the limit, 401 with the step-up challenge when the sign-in is stale.
+- **The rules for a list:** 1 to 100 entries, trimmed and lower-cased, with duplicates dropped. Every entry is a domain
+  (a leading dot means the domain and everything under it). No whole top-level domain except `.mil` and `.gov`. One bad
+  entry refuses the whole list, so nothing that would make every create fail is ever stored.
+- **Who:** a direct member of `/roles/idp-email-domains-manager` who is also a direct member of `/roles/idp-user-manager`
+  or `/roles/idp-admin` (holding `query-users` is not enough: auditors and application managers hold it too), through
+  an onboarding client
+  whose operations list names `email-domains` (stig-extensions capability `admin-api-profile=4`). Never an account
+  operator. The group carries no realm-management role.
+  - Grant it with `idp-admin.py grant <user> idp-email-domains-manager`. That is refused unless the account is, or is
+    granted in the same command, `idp-user-manager` or `idp-admin`; `invite` and a pending promotion refuse it the same
+    way. A refusal shows at most 64 characters of the entry, with control characters escaped and digit runs masked.
+  - **Order:** deploy the image first, then add `email-domains` to the client's operations. An older extension
+    refuses every request from a client listing an operation it does not know, and `onboarding-client-setup` refuses
+    to list it on an image below capability 4.
+- **Limits and records:** 20 writes an hour and 60 reads a minute per caller, never raised by classroom mode. Each
+  change is an admin event (`UPDATE` on the realm, with `added`, `removed` and `count`) and a `STIG-ACCOUNTS settings
+  email-domains` line.
+- **What it governs:** only account creation and an e-mail change through update-profile. Existing accounts keep
+  their addresses.
+
 ### Rate limits, and classroom mode
 
 Per caller, per sliding hour: **100 creates**, **100 of each portal operation** (reset-otp, reset-password, unlock,

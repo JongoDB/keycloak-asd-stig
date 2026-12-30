@@ -133,7 +133,7 @@ DEFAULT_ONBOARDING_CLIENT = "idp-onboarding"
 # always knew, and the portal operations (stig-extensions capability admin-api-profile=3), each off unless listed.
 ONBOARDING_LEGACY_OPS = ("create", "setup-email", "disable", "membership")
 ONBOARDING_PORTAL_OPS = ("reset-otp", "reset-password", "unlock", "logout", "link-cac", "unlink-cac", "replace-cac", "status",
-                         "enable", "require-otp", "temp-password", "update-profile", "classroom")
+                         "enable", "require-otp", "temp-password", "update-profile", "classroom", "email-domains")
 ONBOARDING_OPERATIONS = ONBOARDING_LEGACY_OPS + ONBOARDING_PORTAL_OPS
 # by default the portal never disables (offboarding = removing the app's roles); a whole-account disable is a hand-off
 ONBOARDING_DEFAULT_OPS = ("create", "setup-email", "membership")
@@ -858,6 +858,9 @@ ROLE_GROUPS = {   # /roles/<name>: realm-management roles it carries
     # manager manages only the members of the application role groups, through fine-grained admin permissions.
     "idp-user-manager": ["query-users", "query-groups"],
     "idp-auditor": ["view-events", "view-users", "query-users", "query-groups"],
+    # a realm setting's group (SETTINGS_ROLE_GROUPS): no realm-management role at all; stig-accounts lets its DIRECT
+    # members, who must already be IdP user managers, read and change that one setting from an application page
+    "idp-email-domains-manager": [],
 }
 # The applications with delegated role-group trees (/<client>/<ROLE> groups): the config's `applications`, in its
 # order. Retiring one: remove it from the config, then `roles-setup --retire-app <client>` (plain roles-setup REFUSES
@@ -1933,6 +1936,8 @@ def onboarding_needed_cap(want):
     ..., status: an older extension would ignore them - refusing them, but also not knowing them), 2 when it records an
     operations list, else 1."""
     ops = (want or {}).get("operations")
+    if ops and "email-domains" in ops:
+        return 4                 # capability 4: an extension before it refuses every request from a client listing it
     if ops and any(o in ONBOARDING_PORTAL_OPS for o in ops):
         return 3
     return 2 if ops else 1
@@ -2206,7 +2211,7 @@ def cmd_onboarding_client_setup(a):
     if not cap or cap < need:
         sys.exit("REFUSED: the deployed stig-extensions does not enforce %s (capability %s=%s, needs %d): upgrade the image "
                  "first; the client would otherwise reach more than it should" % (
-                     {1: "the admin-API profile", 2: "an operations list"}.get(need, "the portal operations (%s)" % ", ".join(
+                     {1: "the admin-API profile", 2: "an operations list", 4: "the email-domains setting"}.get(need, "the portal operations (%s)" % ", ".join(
                          x for x in ops if x in ONBOARDING_PORTAL_OPS)), GATE_ADMIN_API_PROFILE_KEY, cap, need))
     rm = find_client(kc, "realm-management") or sys.exit("no realm-management client")
     # the application trees the page serves (recorded; reach itself is per person: each caller writes only the trees
@@ -3790,12 +3795,36 @@ def send_setup(kc, u, lifespan, must=True):
         return False
     return True
 
+# Realm settings an IdP user manager may change from an application page (stig-accounts/settings/<name>), and the
+# /roles group whose DIRECT members may change each one. The group carries no realm-management role.
+SETTINGS_ROLE_GROUPS = {"email-domains": "idp-email-domains-manager"}
+# the role groups that make an account an IdP user manager (stig-accounts' entry gate: realm-management query-users)
+SETTINGS_PREREQUISITES = ("idp-user-manager", "idp-admin")
+
+def settings_role_refusal(roles, held):
+    """Why a grant of a settings role group must be refused (None: it may go ahead). roles: what the grant names;
+    held: the /roles paths the account holds now. A settings group grants nothing by itself: stig-accounts serves its
+    members only when they are IdP user managers, so the account must hold (or be granted in the same command) one of
+    SETTINGS_PREREQUISITES."""
+    names = {r[len("/roles/"):] if r.startswith("/roles/") else r for r in roles}
+    asked = sorted(names & set(SETTINGS_ROLE_GROUPS.values()))
+    if not asked:
+        return None
+    have = names | {h[len("/roles/"):] for h in held if h.startswith("/roles/")}
+    if not have & set(SETTINGS_PREREQUISITES):
+        return ("%s is for IdP user managers only: grant it together with idp-user-manager (or to an IdP administrator)"
+                % ", ".join("/roles/" + x for x in asked))
+    return None
+
 def admin_role_args(roles):
     return [r for r in roles if r.startswith("/roles/") or r in ROLE_GROUPS]
 
 def apply_roles(kc, u, roles, st):
     """Join /roles groups FIRST and put the account under the administrators' permission in the same call, then the
     application roles (directly for an administrator, through the /<client>/<ROLE> group for anyone else)."""
+    why = settings_role_refusal(roles, admin_paths(kc, u["id"]))
+    if why:
+        sys.exit("REFUSED: " + why)
     paths = ["/roles/" + r if not r.startswith("/") else r for r in admin_role_args(roles)]
     groups = [group_by_path(kc, p_) or sys.exit("no group %s (run roles-setup)" % p_) for p_ in paths]
     if groups:
@@ -3852,6 +3881,9 @@ CREATED_BY = "stig_created_by"      # set by stig-accounts on accounts a delegat
 def promote_or_pend(kc, u, roles, st, reset, lifespan=43200, email=None, clear=False):
     """The promotion rule, shared by grant, invite and promote. Returns 'promoted' or 'pending'; raises/exits if refused."""
     uid = u["id"]
+    why = settings_role_refusal(roles, admin_paths(kc, uid))
+    if why:
+        sys.exit("REFUSED: " + why)
     if is_service_account(kc, u):
         sys.exit("REFUSED: %s is a client's service account: service accounts are never administrators (use a person's "
                  "account)" % u["username"])
@@ -4044,6 +4076,9 @@ def cmd_invite(a):
         sys.exit("REFUSED: %s already exists" % a.username)
     first, last = (a.first or a.username.split(".")[0].title()), (a.last or a.username.split(".", 1)[1].title())
     roles = [r for r in a.groups.split(",") if r]
+    why = settings_role_refusal(roles, [])                 # a new account holds no role yet
+    if why:
+        sys.exit("REFUSED: " + why)
     # Entra-bound and not an administrator: Entra is the sign-in (its MFA is the tenant's); a password and a TOTP
     # would be a second, unused way in. An administrator invite keeps the set-up link (it is promoted only after
     # enrolling a second factor through it).

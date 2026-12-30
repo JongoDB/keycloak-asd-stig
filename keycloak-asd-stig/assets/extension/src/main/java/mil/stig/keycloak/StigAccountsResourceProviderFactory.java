@@ -743,6 +743,83 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             return ok(until == null ? Map.of("active", false) : Map.of("active", true, "until", until));
         }
 
+        /** A realm setting an IdP user manager may change from an application page (AccountsPolicy.SETTINGS): only by a
+         *  direct member of its /roles group, through an onboarding client listing it. A read needs no step-up; a write
+         *  does, and must name the version it read (409 when the stored value moved since). Never an account operator. */
+        @GET @Path("settings/{name}")
+        public Response settingRead(@PathParam("name") String name) {
+            String attr = AccountsPolicy.SETTINGS.get(name);
+            if (attr == null) return err(Response.Status.NOT_FOUND, "no such setting");
+            Response g = gate(name, false);
+            if (g != null) return g;
+            if (!settingAllowed(name)) return err(Response.Status.FORBIDDEN, "not allowed");
+            if (!underRate("settings-read-" + name, AccountsPolicy.SETTINGS_READS_PER_MINUTE, 60))
+                return err(Response.Status.TOO_MANY_REQUESTS, "too many reads this minute");
+            String stored = realm.getAttribute(attr);
+            Map<String, Object> rep = new LinkedHashMap<>();
+            rep.put("domains", entries(stored == null ? AccountsPolicy.DEFAULT_EMAIL_DOMAINS : stored));
+            rep.put("version", AccountsPolicy.settingVersion(stored));
+            rep.put("default", stored == null);
+            rep.put("overridden_by", realm.getClientsStream().filter(c -> c.getAttribute(attr) != null)
+                    .map(ClientModel::getClientId).sorted().collect(Collectors.toList()));
+            return ok(rep);
+        }
+
+        @PUT @Path("settings/{name}") @Consumes(MediaType.APPLICATION_JSON)
+        public Response settingWrite(@PathParam("name") String name, Map<String, Object> body) {
+            String attr = AccountsPolicy.SETTINGS.get(name);
+            if (attr == null) return err(Response.Status.NOT_FOUND, "no such setting");
+            Response g = gate(name, true);                       // listed by the client, and a fresh sign-in (a write)
+            if (g != null) return g;
+            if (!settingAllowed(name)) return err(Response.Status.FORBIDDEN, "not allowed");
+            String version = str(body, "version");
+            Object raw = body == null ? null : body.get("domains");
+            if (version == null || !(raw instanceof List<?> list))
+                return err(Response.Status.BAD_REQUEST, "the body is {\"domains\": [...], \"version\": \"<the version read>\"}");
+            AccountsPolicy.DomainsSetting r = AccountsPolicy.emailDomainsSetting(list);
+            if (r.refusal() != null) { refused(name, r.refusal()); return err(Response.Status.BAD_REQUEST, r.refusal()); }
+            if (!underRate("settings-" + name, AccountsPolicy.settingsWriteLimit(null, Time.currentTimeMillis())))
+                return err(Response.Status.TOO_MANY_REQUESTS, "too many changes to this setting this hour");
+            String stored = realm.getAttribute(attr);
+            if (!AccountsPolicy.settingVersion(stored).equals(version)) {
+                refused(name, "the stored value changed since it was read");
+                return err(Response.Status.CONFLICT, "the setting changed since it was read: read it again");
+            }
+            List<String> before = entries(stored == null ? AccountsPolicy.DEFAULT_EMAIL_DOMAINS : stored);
+            String next = AccountsPolicy.emailDomainsStored(r.domains());
+            realm.setAttribute(attr, next);                      // this one key, never the realm representation
+            Map<String, Object> rep = new LinkedHashMap<>();
+            rep.put("setting", name); rep.put("added", AccountsPolicy.added(before, r.domains()));
+            rep.put("removed", AccountsPolicy.removed(before, r.domains())); rep.put("count", r.domains().size());
+            adminEvent.operation(OperationType.UPDATE).resource(ResourceType.REALM).resourcePath("stig-accounts", "settings", name).representation(rep).success();
+            LOG.infof("STIG-ACCOUNTS settings %s realm=%s caller=%s added=%s removed=%s count=%d->%d", name, realm.getName(), caller(),
+                    rep.get("added"), rep.get("removed"), before.size(), r.domains().size());
+            return ok(Map.of("domains", r.domains(), "version", AccountsPolicy.settingVersion(next)));
+        }
+
+        /** A stored comma list's non-blank entries, in order. */
+        private static List<String> entries(String stored) {
+            List<String> out = new ArrayList<>();
+            for (String x : stored.split(",", -1)) { String y = x.trim(); if (!y.isEmpty()) out.add(y); }
+            return out;
+        }
+
+        /** The caller may use this setting: an IdP user manager (not an account operator), a person (not a service
+         *  account), and a DIRECT member of the setting's /roles group - read per call, never cached. */
+        private boolean settingAllowed(String name) {
+            UserModel cu = auth.adminAuth().getUser();
+            String group = AccountsPolicy.SETTINGS_GROUPS.get(name);
+            List<List<String>> direct = cu == null || cu.getServiceAccountClientLink() != null ? List.of()
+                    : cu.getGroupsStream().map(StigAccountsResourceProviderFactory::pathOf).collect(Collectors.toList());
+            boolean member = group != null && direct.contains(List.of("roles", group));
+            // an IdP user manager by the role catalogue, not only by query-users (an auditor's and an app manager's too)
+            boolean userManager = opsApps == null && AccountsPolicy.settingsPrerequisite(direct);
+            boolean ok = AccountsPolicy.settingsAllowed(userManager, opsApps != null, member);
+            if (!ok) refused(name, opsApps != null || !userManager ? "only an IdP user manager (a direct member of /roles/idp-user-manager or /roles/idp-admin)"
+                    : "not a direct member of /roles/" + group);
+            return ok;
+        }
+
         /** The app's account-ops group (where classroom mode lives), or null for an unknown or malformed app. */
         private GroupModel classroomGroup(String app) {
             if (app == null || !app.matches("[a-z0-9][a-z0-9-]{0,62}")) return null;

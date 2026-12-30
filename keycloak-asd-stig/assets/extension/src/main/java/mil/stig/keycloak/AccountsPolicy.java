@@ -534,6 +534,93 @@ final class AccountsPolicy {
         }
         return false;
     }
+    // ---- realm settings an IdP user manager may change from an application page (stig-accounts/settings/{name})
+    /** The settings the endpoint knows, by name: the realm attribute each one writes. Any other name: 404. */
+    static final java.util.Map<String, String> SETTINGS = java.util.Map.of("email-domains", "stig.accounts.email-domains");
+    /** Each setting's role group under /roles: its DIRECT members may read and change it (no realm-management role). */
+    static final java.util.Map<String, String> SETTINGS_GROUPS = java.util.Map.of("email-domains", "idp-email-domains-manager");
+    /** The most entries an e-mail domains list may hold. */
+    static final int MAX_EMAIL_DOMAINS = 100;
+    /** The one-label suffixes allowed as "this domain and below": registrar-vetted government domains only. */
+    static final java.util.Set<String> GOVERNMENT_SUFFIXES = java.util.Set.of("mil", "gov");
+    /** A PUT of email-domains: the normalised list, or the reason it is refused (exactly one is non-null). */
+    record DomainsSetting(java.util.List<String> domains, String refusal) { }
+    private static DomainsSetting domainsRefused(String why) { return new DomainsSetting(null, why); }
+    /** Every entry trimmed and lower-cased, duplicates dropped (first order kept); one bad entry refuses the whole list,
+     *  so nothing emailDomainAllowed would refuse everything for is ever stored. */
+    static DomainsSetting emailDomainsSetting(java.util.List<?> raw) {
+        if (raw == null || raw.isEmpty()) return domainsRefused("give at least one domain (an empty list would allow no one)");
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (Object o : raw) {
+            if (!(o instanceof String s)) return domainsRefused("every entry must be a string");
+            String x = s.trim().toLowerCase(java.util.Locale.ROOT);
+            if (x.isEmpty()) return domainsRefused("an entry is blank");
+            String shown = "\"" + shownEntry(s.trim()) + "\"";
+            if (!DOMAIN_ENTRY.matcher(x).matches())
+                return domainsRefused(shown + " is not a domain: letters, digits, hyphens and dots only, and a leading dot for the domain and everything under it");
+            String bare = x.startsWith(".") ? x.substring(1) : x;
+            if (bare.length() > 253) return domainsRefused(shown + " is longer than 253 characters");
+            for (String label : bare.split("\\.")) {
+                if (label.length() > 63) return domainsRefused(shown + " has a label longer than 63 characters");
+            }
+            if (x.startsWith(".") && !bare.contains(".") && !GOVERNMENT_SUFFIXES.contains(bare))
+                return domainsRefused(shown + " is a whole top-level domain; only .mil and .gov may be allowed that way");
+            out.add(x);
+        }
+        if (out.size() > MAX_EMAIL_DOMAINS) return domainsRefused("at most " + MAX_EMAIL_DOMAINS + " entries");
+        return new DomainsSetting(java.util.List.copyOf(out), null);
+    }
+    /** The stored form of an accepted list (what emailDomainAllowed reads). */
+    static String emailDomainsStored(java.util.List<String> domains) { return String.join(",", domains); }
+    /** A setting's version: sha256 hex of the stored value ("" when unset). */
+    static String settingVersion(String stored) {
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((stored == null ? "" : stored).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder b = new StringBuilder();
+            for (byte x : h) b.append(String.format("%02x", x));
+            return b.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+    static java.util.List<String> added(java.util.List<String> before, java.util.List<String> after) {
+        return after.stream().filter(x -> !before.contains(x)).toList();
+    }
+    static java.util.List<String> removed(java.util.List<String> before, java.util.List<String> after) {
+        return before.stream().filter(x -> !after.contains(x)).toList();
+    }
+    /** Who may read or change a setting: an IdP user manager who is a direct member of the setting's role group. Never
+     *  an account operator: theirs is an application's scope, and a realm setting is not. */
+    static boolean settingsAllowed(boolean userManager, boolean accountOperator, boolean directMember) {
+        return userManager && !accountOperator && directMember;
+    }
+    /** An entry as a refusal shows it (in the answer and the audit line). */
+    static String shownEntry(String s) {
+        StringBuilder b = new StringBuilder();
+        // digit runs are masked first, so the escapes below (whose digits are not the entry's) are never masked
+        for (int cp : maskDigitRuns(s).codePoints().toArray()) {
+            if (cp == '\n') b.append("\\n");
+            else if (cp == '\r') b.append("\\r");
+            else if (cp == '\t') b.append("\\t");
+            else if (cp == 0x2028 || cp == 0x2029) b.append(String.format("\\u%04x", cp));   // line and paragraph separators
+            else if (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT) b.append('?');
+            else b.appendCodePoint(cp);
+        }
+        String m = b.toString();
+        return m.codePointCount(0, m.length()) <= SHOWN_MAX ? m : m.substring(0, m.offsetByCodePoints(0, SHOWN_MAX)) + "...";
+    }
+    /** The most characters of an entry a refusal shows. */
+    static final int SHOWN_MAX = 64;
+    /** The caller is an IdP user manager by the role catalogue: a DIRECT member of /roles/idp-user-manager or
+     *  /roles/idp-admin (query-users alone is also an auditor's and an application manager's). */
+    static boolean settingsPrerequisite(java.util.List<java.util.List<String>> directGroupPaths) {
+        return directGroupPaths.stream().anyMatch(p -> p.equals(java.util.List.of("roles", "idp-user-manager"))
+                || p.equals(java.util.List.of("roles", "idp-admin")));
+    }
+    static final int SETTINGS_WRITES_PER_HOUR = 20, SETTINGS_READS_PER_MINUTE = 60;
+    /** The settings write limit: never raised by classroom mode (that is for a class's account work, not realm settings). */
+    static int settingsWriteLimit(Long classroomUntilMs, long nowMs) { return SETTINGS_WRITES_PER_HOUR; }
     /** The set-up link's lifetime in seconds: the request's, never more than 24 h; default 12 h; invalid -> -1. */
     static int lifespan(Integer requested) {
         if (requested == null) return DEFAULT_LIFESPAN;
