@@ -58,11 +58,19 @@ has   "chart edge, cardClaim on, trusted addresses given: renders, claims allowe
 has   "chart edge, cardClaim on, trusted addresses given: renders them" "$ok" 'KC_PROXY_TRUSTED_ADDRESSES, value: "10.42.0.0/16"'
 if helm template t "$C" "${edge[@]}" >/dev/null 2>&1; then pass "chart edge with cardClaim off and no proxyTrustedAddresses still renders"
 else bad "chart edge with cardClaim off and no proxyTrustedAddresses refused"; fi
-# NOTES as helm renders them (helm template does not render NOTES.txt; a client-side dry-run install does)
-notes() { helm install t "$C" --dry-run=client "$@" 2>&1 | sed -n '/^NOTES:/,$p'; }
+# NOTES as helm renders them. helm template skips NOTES.txt and a dry-run install needs a cluster on some helm
+# versions, so render a scratch copy of the chart where NOTES.txt's text is a ConfigMap's value; plain helm template
+# then renders it exactly as NOTES (same values, same template functions). "rendered" proves the render happened, so
+# a case that expects no warning cannot pass on empty output.
+ND=$(mktemp -d); trap 'rm -rf "${ND:?}"' EXIT
+cp -r "$C" "$ND/chart"
+{ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: notes-check}\ndata:\n  notes: |\n    rendered\n'
+  sed 's/^/    /' "$C/templates/NOTES.txt"; } > "$ND/chart/templates/zz-notes-check.yaml"
+notes() { helm template t "$ND/chart" "$@" --show-only templates/zz-notes-check.yaml 2>&1; }
 n1=$(notes "${edge[@]}")
 has   "chart NOTES (rendered) warn when edge mode has no proxyTrustedAddresses" "$n1" 'WARNING: edge mode without ingress.proxyTrustedAddresses'
 n2=$(notes "${edge[@]}" --set ingress.proxyTrustedAddresses=10.42.0.0/16)
+has   "chart NOTES (rendered) render when proxyTrustedAddresses is given" "$n2" '    rendered'
 hasnt "chart NOTES (rendered) do not warn when proxyTrustedAddresses is given" "$n2" 'WARNING: edge mode without'
 n3=$(notes "${edge[@]}" --set 'ingress.proxyTrustedAddresses=  ')
 has   "chart NOTES (rendered) warn when proxyTrustedAddresses is blank" "$n3" 'WARNING: edge mode without ingress.proxyTrustedAddresses'
