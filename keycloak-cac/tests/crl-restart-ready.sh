@@ -119,8 +119,7 @@ check "first start: the cache holds every expected CRL" "$([ "${held:-0}" -eq "$
 # 2. restart with the CRL source down: CRLs from the cache, before Keycloak starts
 docker rm -f "$N-mirror" >/dev/null
 # counted over the whole log, not with --since: Docker Desktop's VM clock can lag the host's
-M0=$(docker logs "$N" 2>&1 | grep -c STIG-CRL-MISSING || true)
-RP=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); docker restart "$N" >/dev/null
+M0=$(docker logs "$N" 2>&1 | grep -c STIG-CRL-MISSING || true); docker restart "$N" >/dev/null
 watch 300
 check "restart, source down: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "${LAST:0:120}"
 check "restart, source down: every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
@@ -133,10 +132,6 @@ check "restart: a valid card signs in" "${cards%% *}"
 check "restart: a revoked card is refused" "${cards##* }"
 
 # 2b. a slow source (8 s per file, ~19 x 8 s per refresh): ready from the cache, before the first refresh completes
-# Step 2's own refresh (against the source it took down) used to race this restart: cut off if it was still running,
-# logged first if not. Wait for it, so 2b always starts from the same place: after a refresh with the source down.
-for i in $(seq 1 150); do RQ=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); [ "$RQ" -gt "$RP" ] && break; sleep 2; done
-echo "step 2's refresh with the source down: $([ "$RQ" -gt "$RP" ] && echo "logged" || echo "NOT logged within 300s") ($RP -> $RQ)"
 mirror 8
 R0=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); B=$(docker logs "$N" 2>&1 | wc -l | tr -d ' ')
 docker restart "$N" >/dev/null; S0=$(date +%s); K=${#res[@]}
