@@ -72,7 +72,10 @@ for name, clients, files in (("add-client's client", [rm, managed], {}),
           (str(r)[:110], kc.writes))
 
 # ---- the portal operations (reset-otp, reset-password, unlock, logout, link-cac, unlink-cac, replace-cac, status): off unless listed
-check("the portal operations are thirteen, the operations seventeen", len(M.ONBOARDING_PORTAL_OPS) == 13 and len(M.ONBOARDING_OPERATIONS) == 17)
+check("the portal operations are fourteen, the operations eighteen", len(M.ONBOARDING_PORTAL_OPS) == 14 and len(M.ONBOARDING_OPERATIONS) == 18)
+check("email-domains (the realm's e-mail domains setting) is offered as a portal operation", "email-domains" in M.ONBOARDING_PORTAL_OPS)
+check("listing email-domains needs capability 4 (an older extension refuses every request from a client listing it)",
+      M.onboarding_needed_cap({"operations": ["create", "email-domains"]}) == 4, M.onboarding_needed_cap({"operations": ["create", "email-domains"]}))
 check("temp-password, enable, require-otp, update-profile and classroom are offered as portal operations",
       {"temp-password", "enable", "require-otp", "update-profile", "classroom"} <= set(M.ONBOARDING_PORTAL_OPS))
 check("listing temp-password needs the portal-operations capability (3)", M.onboarding_needed_cap({"operations": ["create", "temp-password"]}) == 3)
@@ -199,6 +202,47 @@ except SystemExit as e:
     r = e
 check("[setup] no --operations: the config's list is applied (here refused on capability 2, naming unlock and status)",
       isinstance(r, SystemExit) and "unlock, status" in str(r), str(r)[:140])
+
+# email-domains: refused on an image stating capability 3, recorded on one stating 4; the guard holds a recorded client to it
+M._AC = dict(M._AC, onboarding={})
+for capv, refused in ((3, True), (4, False)):
+    kc = FakeKC([rm]); M.KC = lambda kc=kc: kc; M.host_client_files = lambda d=None: {}
+    M.gate_capability = lambda kc_, key, capv=capv: capv
+    if os.path.exists(M.ONBOARDING_STATE):
+        os.unlink(M.ONBOARDING_STATE)
+    ns.operations = "create,setup-email,membership,email-domains"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            M.cmd_onboarding_client_setup(ns)
+        r = None
+    except SystemExit as e:
+        r = e
+    except Exception as e:          # a FakeKC that does not answer a later call: the capability check was passed
+        r = e
+    if refused:
+        check("[setup] email-domains on an image with capability 3: REFUSED (needs 4), nothing recorded or written",
+              isinstance(r, SystemExit) and "needs 4" in str(r) and not os.path.exists(M.ONBOARDING_STATE) and not kc.writes, str(r)[:140])
+    else:
+        check("[setup] email-domains on an image with capability 4: past the capability check",
+              not (isinstance(r, SystemExit) and ("needs" in str(r) or "comma list" in str(r))), str(r)[:140])
+ED = PORTAL + ["email-domains"]
+want_ed = dict(want, operations=ED)
+live_ed = M.onboarding_rep(CID, want["redirect"], want["origin"], 300, False, ED)
+M.load_onboarding = lambda: {CID: want_ed}
+for capv, viol in ((3, True), (4, False)):
+    kc_ = ShapeKC(live_ed)
+    writes = []
+    kc_.api_orig = kc_.api
+    def api_(method, path, obj=None, ok=(200, 201, 204), ok404=False, kc_=kc_, writes=writes):
+        if method == "PUT":
+            writes.append(path); kc_.c.update(obj); return None
+        return kc_.api_orig(method, path, obj, ok, ok404)
+    kc_.api = api_
+    M.gate_capability = lambda k, key, capv=capv: capv
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        v = M.onboarding_guard(kc_, True, None)
+    check("[guard] email-domains recorded, image capability %d: %s" % (capv, "a violation, the client DISABLED" if viol else "clean"),
+          (v == [CID] and kc_.c.get("enabled") is False) if viol else (v == [] and not writes), (v, writes))
 
 print("\n%d/%d passed" % (sum(res), len(res)))
 raise SystemExit(0 if all(res) else 1)

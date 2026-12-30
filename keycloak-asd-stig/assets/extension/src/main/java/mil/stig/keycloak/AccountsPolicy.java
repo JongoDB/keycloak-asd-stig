@@ -534,6 +534,23 @@ final class AccountsPolicy {
         }
         return false;
     }
+    // ---- realm settings an IdP user manager may change from an application page (stig-accounts/settings/{name})
+    /** The settings the endpoint knows, by name: the realm attribute each one writes. Any other name: 404. */
+    static final java.util.Map<String, String> SETTINGS = java.util.Map.of();
+    /** A PUT of email-domains: the normalised list, or the reason it is refused (exactly one is non-null). */
+    record DomainsSetting(java.util.List<String> domains, String refusal) { }
+    static DomainsSetting emailDomainsSetting(java.util.List<?> raw) { return new DomainsSetting(null, null); }
+    /** The stored form of an accepted list (what emailDomainAllowed reads). */
+    static String emailDomainsStored(java.util.List<String> domains) { return null; }
+    /** A setting's version: sha256 hex of the stored value ("" when unset). */
+    static String settingVersion(String stored) { return null; }
+    static java.util.List<String> added(java.util.List<String> before, java.util.List<String> after) { return java.util.List.of(); }
+    static java.util.List<String> removed(java.util.List<String> before, java.util.List<String> after) { return java.util.List.of(); }
+    /** Who may read or change a setting: an IdP user manager who is a direct member of the setting's role group. */
+    static boolean settingsAllowed(boolean userManager, boolean accountOperator, boolean directMember) { return false; }
+    static final int SETTINGS_WRITES_PER_HOUR = 0, SETTINGS_READS_PER_MINUTE = 0;
+    /** The settings write limit: never raised by classroom mode. */
+    static int settingsWriteLimit(Long classroomUntilMs, long nowMs) { return 0; }
     /** The set-up link's lifetime in seconds: the request's, never more than 24 h; default 12 h; invalid -> -1. */
     static int lifespan(Integer requested) {
         if (requested == null) return DEFAULT_LIFESPAN;

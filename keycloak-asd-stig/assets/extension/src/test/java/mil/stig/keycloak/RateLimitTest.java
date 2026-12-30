@@ -45,6 +45,13 @@ public final class RateLimitTest {
         t("portal gate: classroom not listed", AccountsPolicy.portalRefusal(AdminApiStepUp.ACCOUNT_ONBOARDING, "create", "classroom") != null, true);
         t("portal gate: a client without the onboarding profile", AccountsPolicy.portalRefusal(null, "classroom", "classroom") != null, true);
 
+        // settings (stig-accounts/settings/email-domains): 20 writes an hour and 60 reads a minute per caller; classroom
+        // mode raises neither (it is for a class's account work, not realm settings)
+        t("settings: 20 writes an hour per caller", AccountsPolicy.SETTINGS_WRITES_PER_HOUR, 20);
+        t("settings: 60 reads a minute per caller", AccountsPolicy.SETTINGS_READS_PER_MINUTE, 60);
+        t("settings writes: 20 with no classroom mode", AccountsPolicy.settingsWriteLimit(null, NOW), 20);
+        t("settings writes: still 20 while classroom mode is active", AccountsPolicy.settingsWriteLimit(NOW + 30 * MIN, NOW), 20);
+
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }

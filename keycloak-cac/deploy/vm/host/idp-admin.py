@@ -3790,6 +3790,15 @@ def send_setup(kc, u, lifespan, must=True):
         return False
     return True
 
+# Realm settings an IdP user manager may change from an application page (stig-accounts/settings/<name>), and the
+# /roles group whose DIRECT members may change each one. The group carries no realm-management role.
+SETTINGS_ROLE_GROUPS = {}
+
+def settings_role_refusal(roles, held):
+    """Why a grant of a settings role group must be refused (None: it may go ahead). roles: what the grant names;
+    held: the /roles paths the account holds now."""
+    return None
+
 def admin_role_args(roles):
     return [r for r in roles if r.startswith("/roles/") or r in ROLE_GROUPS]
 

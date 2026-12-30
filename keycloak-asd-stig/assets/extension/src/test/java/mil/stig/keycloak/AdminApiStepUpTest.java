@@ -146,11 +146,31 @@ public final class AdminApiStepUpTest {
         t("status listed: GET users/{bad id}/status refused", AdminApiStepUp.decide(P, null, "status", "GET", s("stig-accounts", "users", "a;b", "status"), NOW, NOW), Verdict.REFUSE);
         t("status listed: other reads unaffected", AdminApiStepUp.decide(P, null, "status", "GET", s("users", U, "groups"), null, NOW), Verdict.ALLOW);
         t("a list naming every operation parses", AdminApiStepUp.operations(String.join(",", AdminApiStepUp.OPERATIONS)), AdminApiStepUp.OPERATIONS);
-        t("seventeen operations in all (enable, require-otp, temp-password, update-profile, classroom)", AdminApiStepUp.OPERATIONS.size(), 17);
+        t("eighteen operations in all (enable, require-otp, temp-password, update-profile, classroom, email-domains)", AdminApiStepUp.OPERATIONS.size(), 18);
         t("fresh: at the max age", AdminApiStepUp.fresh(NOW - 300, 300, NOW), true);
         t("fresh: one second past", AdminApiStepUp.fresh(NOW - 301, 300, NOW), false);
         t("fresh: a malformed max age is never fresh", AdminApiStepUp.fresh(NOW, -1, NOW), false);
-        t("capability marker is 3 (the portal operations)", AdminAllowlistGateAuthenticatorFactory.ADMIN_API_PROFILE_VERSION, "3");
+        t("capability marker is 4 (the portal operations, and email-domains)", AdminAllowlistGateAuthenticatorFactory.ADMIN_API_PROFILE_VERSION, "4");
+
+        // the email-domains setting: a read and a write, each off unless listed; the write needs a fresh sign-in
+        java.util.List<String> ed = s("stig-accounts", "settings", "email-domains");
+        t("email-domains is a portal operation", AdminApiStepUp.PORTAL_OPERATIONS.contains("email-domains"), true);
+        t("... and not one an unset list allows", AdminApiStepUp.operations(null).contains("email-domains"), false);
+        t("PUT stig-accounts/settings/email-domains is email-domains", AdminApiStepUp.writeOperation("PUT", ed), "email-domains");
+        t("POST stig-accounts/settings/email-domains is no operation", AdminApiStepUp.writeOperation("POST", ed), null);
+        t("PUT stig-accounts/settings/other is no operation", AdminApiStepUp.writeOperation("PUT", s("stig-accounts", "settings", "other")), null);
+        t("email-domains listed: GET allowed, no step-up (a read; an old sign-in)",
+                AdminApiStepUp.decide(P, null, "create,email-domains", "GET", ed, NOW - 9999, NOW), Verdict.ALLOW);
+        t("email-domains not listed: GET refused", AdminApiStepUp.decide(P, null, "create,status", "GET", ed, NOW, NOW), Verdict.REFUSE);
+        t("email-domains listed: PUT allowed when fresh", AdminApiStepUp.decide(P, null, "create,email-domains", "PUT", ed, NOW - 10, NOW), Verdict.ALLOW);
+        t("email-domains listed: PUT needs a fresh sign-in", AdminApiStepUp.decide(P, null, "create,email-domains", "PUT", ed, NOW - 3600, NOW), Verdict.STEP_UP);
+        t("email-domains not listed: PUT refused", AdminApiStepUp.decide(P, null, "create,status", "PUT", ed, NOW - 10, NOW), Verdict.REFUSE);
+        t("email-domains listed: GET of another setting refused",
+                AdminApiStepUp.decide(P, null, "email-domains", "GET", s("stig-accounts", "settings", "other"), NOW, NOW), Verdict.REFUSE);
+        t("email-domains listed: PUT of another setting refused",
+                AdminApiStepUp.decide(P, null, "email-domains", "PUT", s("stig-accounts", "settings", "other"), NOW - 10, NOW), Verdict.REFUSE);
+        t("portal gate: email-domains listed", AccountsPolicy.portalRefusal(P, "create,email-domains", "email-domains"), null);
+        t("portal gate: email-domains not listed", AccountsPolicy.portalRefusal(P, "create", "email-domains") != null, true);
 
         // path parsing
         t("afterRealm: a realm's sub-path", AdminApiStepUp.afterRealm(s("admin", "realms", "r1", "users", U)), s("users", U));
