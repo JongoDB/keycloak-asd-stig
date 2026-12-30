@@ -51,7 +51,6 @@ check("make_grants for idp-user-manager + the settings group: one grant, the use
 got, _ = publish([UM, SET])
 check("that entry publishes, as the user manager's group and its roles only",
       got == "u-1=group:%s@query-groups+query-users" % IDS[UM], got)
-check("the entry still records the settings group among what was granted", entry([UM, SET])["roles"] == sorted([UM, SET]))
 
 # the guard leaves a properly granted settings manager alone: its effective roles are within its entry
 items = M.entry_items(entry([UM, SET]))
@@ -76,6 +75,38 @@ got, _ = publish([AUD])
 check("guard: an administrator group that has lost its roles is still refused at publish",
       isinstance(got, RuntimeError) and "a grant with no realm-management roles" in str(got), got)
 LIVE[IDS[AUD]] = {"view-events", "view-users", "query-users", "query-groups"}
+
+# through apply_roles itself (the grant command's path): what the persisted entry records as granted
+import tempfile
+_d = tempfile.mkdtemp(); M.ALLOWLIST = _d + "/admins.json"; M.STATE = _d + "/state.json"
+MEMBER = set()                                           # the account's /roles group paths, as Keycloak would hold them
+class FakeAPI:
+    def api(self, method, path, obj=None, ok=None, ok404=False):
+        if method == "PUT" and path.startswith("/users/u-1/groups/"):
+            MEMBER.add([p_ for p_, i in IDS.items() if i == path.rsplit("/", 1)[1]][0])
+        if method == "DELETE" and path.startswith("/users/u-1/groups/"):
+            MEMBER.discard([p_ for p_, i in IDS.items() if i == path.rsplit("/", 1)[1]][0])
+        return None
+    def req(self, method, path, body=None, headers=None):
+        return 204, ""
+M.paged = lambda kc, path, page=100: [{"path": p_, "id": IDS[p_]} for p_ in sorted(MEMBER)] if path == "/users/u-1/groups" else []
+M.rm_roles = lambda kc, uid: set().union(*[LIVE[IDS[p_]] for p_ in MEMBER]) if MEMBER else set()
+M.client_uuid = lambda kc, cid: "rm-client"
+M.is_admin = lambda kc, uid: False
+M.publish_allowlist = lambda kc, al=None: False
+U = {"id": "u-1", "username": "lab.um"}
+def granted(roles):
+    r = M.apply_roles(FakeAPI(), U, roles, M.new_state())
+    return (M.load_allowlist().get("u-1") or {}).get("roles"), r
+got, _ = granted(["idp-user-manager", "idp-email-domains-manager"])
+check("apply_roles: the grant records the settings group among what was granted", got == sorted([UM, SET]), got)
+check("... and the account is a member of the settings group", SET in MEMBER, sorted(MEMBER))
+got, _ = granted(["idp-auditor"])
+check("apply_roles: a later grant of another role keeps the settings group in the record", got == sorted([AUD, UM, SET]), got)
+MEMBER.discard(SET)                                       # taken out of the group by hand (no tooling path removes it)
+got, _ = granted(["idp-auditor"])
+check("guard: once the account is no longer in the settings group, the next grant no longer records it",
+      SET not in (got or []), got)
 
 n = sum(res)
 print("\n%d/%d passed" % (n, len(res)))
