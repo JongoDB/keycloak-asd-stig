@@ -149,6 +149,14 @@ public class StigX509ClientCertificateAuthenticator extends AbstractX509ClientCe
             }
 
             if (invalidUser(context, user)) {
+                // A card that passed every check above but maps to no account: when the deployment, the realm and the
+                // client allow it, a single-use claim and the client's request page (CardClaimPage), shown with
+                // forceChallenge so it is not passed over for the next method; otherwise exactly as before.
+                jakarta.ws.rs.core.Response claimPage = CardClaimPage.page(context, userIdentity.toString(), certs);
+                if (claimPage != null) {
+                    context.forceChallenge(claimPage);
+                    return;
+                }
                 // TODO use specific locale to load error messages
                 String errorMessage = "X509 certificate authentication's failed.";
                 // TODO is calling form().setErrors enough to show errors on login screen?

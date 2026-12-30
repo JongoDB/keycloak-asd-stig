@@ -65,8 +65,15 @@ spec:
         - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: {{ .Values.bootstrapAdmin.username | quote }}}
         - {name: KC_BOOTSTRAP_ADMIN_PASSWORD_FILE, value: /run/secrets/bootstrap/password}
         - {name: KC_SPI_EVENTS_LISTENER__STIG_AUDIT__NOTIFY_EMAILS, value: {{ .Values.stig.notifyEmails | quote }}}
+        - {name: STIG_CARD_CLAIM_ALLOWED, value: {{ ternary "true" "false" (.Values.stig.cardClaim.enabled | default false) | quote }}}
         {{- if eq .Values.ingress.mode "edge" }}
+        {{- if and .Values.stig.cardClaim.enabled (not .Values.ingress.proxyTrustedAddresses) }}
+        {{- fail "stig.cardClaim.enabled in edge mode needs ingress.proxyTrustedAddresses (the ingress controller's addresses): card claims are capped per client address, and Keycloak would otherwise take X-Forwarded-For from any peer" }}
+        {{- end }}
         - {name: KC_PROXY_HEADERS, value: xforwarded}
+        {{- with .Values.ingress.proxyTrustedAddresses }}
+        - {name: KC_PROXY_TRUSTED_ADDRESSES, value: {{ . | quote }}}
+        {{- end }}
         - {name: KC_SPI_X509CERT_LOOKUP__NGINX__SSL_CLIENT_CERT, value: ssl-client-cert}
         - {name: KC_SPI_X509CERT_LOOKUP__NGINX__SSL_CERT_CHAIN_PREFIX, value: USELESS}
         - {name: KC_SPI_X509CERT_LOOKUP__NGINX__CERTIFICATE_CHAIN_LENGTH, value: "10"}

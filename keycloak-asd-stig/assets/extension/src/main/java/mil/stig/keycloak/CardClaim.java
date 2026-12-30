@@ -92,8 +92,10 @@ final class CardClaim {
     static final String ALLOWED_ENV = "STIG_CARD_CLAIM_ALLOWED";
     /** Where the environment is read; tests replace it. */
     static java.util.function.UnaryOperator<String> env = System::getenv;
-    /** True unless the deployment's setting is "false" (any case, trimmed); unset allows. RED STUB: not yet used. */
-    static boolean deploymentAllows(String setting) { return false; }
+    /** True unless the deployment's setting is "false" (any case, trimmed); unset allows. issue() checks it first. */
+    static boolean deploymentAllows(String setting) {
+        return setting == null || !"false".equals(setting.trim().toLowerCase(java.util.Locale.ROOT));
+    }
     private static String sourceSlot(String source, int n) { return "stig-card-claim-src:" + source + ":" + n; }
 
     /** The id of the live claim the card's index names, or null. */
@@ -106,10 +108,11 @@ final class CardClaim {
     /** Issue a claim for this card, or return the one the card already holds for the same realm and client. cardKey is
      *  a keyed digest, never the number; the notes must name the realm and the client; sourceKey names where the request
      *  came from (a keyed digest of the client address), and a source gets at most CLAIMS_PER_SOURCE_PER_HOUR new claims
-     *  an hour. Returns null when refused, when the source is over its cap, or when the store is busy with the same card
+     *  an hour. Returns null when the deployment forbids card claims (ALLOWED_ENV "false"), when refused, when the source is over its cap, or when the store is busy with the same card
      *  (try again). */
     static String issue(SingleUseObjectProvider store, String cardKey, Map<String, String> notes, Supplier<String> newId,
                         String sourceKey) {
+        if (!deploymentAllows(env.apply(ALLOWED_ENV))) return null;   // the deployment forbids card claims
         if (store == null || blank(cardKey) || notes == null || blank(notes.get(REALM)) || blank(notes.get(CLIENT))
                 || blank(sourceKey)) return null;
         String realm = notes.get(REALM), client = notes.get(CLIENT);

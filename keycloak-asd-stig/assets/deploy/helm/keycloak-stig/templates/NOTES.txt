@@ -1,0 +1,10 @@
+{{- if and (eq .Values.ingress.mode "edge") (not .Values.ingress.proxyTrustedAddresses) }}
+WARNING: edge mode without ingress.proxyTrustedAddresses. Keycloak takes X-Forwarded-For from ANY peer, so a client
+can choose the address Keycloak logs and limits by. Set ingress.proxyTrustedAddresses to the ingress controller's pod
+addresses (never 0.0.0.0/0). Card claims (stig.cardClaim.enabled) refuse to render until it is set.
+{{- end }}
+{{- if .Values.stig.cardClaim.enabled }}
+Card claims are allowed by this release (STIG_CARD_CLAIM_ALLOWED=true); each realm still turns them on with
+stig.card-claim.enabled. Behind a proxy Keycloak does not trust for X-Forwarded-For, every client has the proxy's
+address and shares one per-address cap (10 new claims an hour): more refusals, never more claims.
+{{- end }}
