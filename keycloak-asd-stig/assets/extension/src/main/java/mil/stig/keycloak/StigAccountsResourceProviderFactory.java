@@ -752,9 +752,13 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             if (attr == null) return err(Response.Status.NOT_FOUND, "no such setting");
             Response g = gate(name, false);
             if (g != null) return g;
-            if (!settingAllowed(name)) return err(Response.Status.FORBIDDEN, "not allowed");
-            if (!underRate("settings-read-" + name, AccountsPolicy.SETTINGS_READS_PER_MINUTE, 60))
-                return err(Response.Status.TOO_MANY_REQUESTS, "too many reads this minute");
+            // the caller's rate first: a refused read spends it too, so refusals can't log without limit
+            Response no = AccountsPolicy.firstRefusal(
+                    () -> underRate("settings-read-" + name, AccountsPolicy.SETTINGS_READS_PER_MINUTE, 60) ? null
+                            : err(Response.Status.TOO_MANY_REQUESTS, "too many reads this minute"),
+                    () -> settingAllowed(name) ? null : err(Response.Status.FORBIDDEN, "not allowed"),
+                    () -> null);
+            if (no != null) return no;
             String stored = realm.getAttribute(attr);
             Map<String, Object> rep = new LinkedHashMap<>();
             rep.put("domains", entries(stored == null ? AccountsPolicy.DEFAULT_EMAIL_DOMAINS : stored));
@@ -771,30 +775,44 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             if (attr == null) return err(Response.Status.NOT_FOUND, "no such setting");
             Response g = gate(name, true);                       // listed by the client, and a fresh sign-in (a write)
             if (g != null) return g;
-            if (!settingAllowed(name)) return err(Response.Status.FORBIDDEN, "not allowed");
             String version = str(body, "version");
             Object raw = body == null ? null : body.get("domains");
-            if (version == null || !(raw instanceof List<?> list))
-                return err(Response.Status.BAD_REQUEST, "the body is {\"domains\": [...], \"version\": \"<the version read>\"}");
-            AccountsPolicy.DomainsSetting r = AccountsPolicy.emailDomainsSetting(list);
-            if (r.refusal() != null) { refused(name, r.refusal()); return err(Response.Status.BAD_REQUEST, r.refusal()); }
-            if (!underRate("settings-" + name, AccountsPolicy.settingsWriteLimit(null, Time.currentTimeMillis())))
-                return err(Response.Status.TOO_MANY_REQUESTS, "too many changes to this setting this hour");
+            AccountsPolicy.DomainsSetting[] r = new AccountsPolicy.DomainsSetting[1];
+            // the caller's rate first: a refused write spends it too, so refusals can't log without limit
+            Response no = AccountsPolicy.firstRefusal(
+                    () -> underRate("settings-" + name, AccountsPolicy.settingsWriteLimit(null, Time.currentTimeMillis())) ? null
+                            : err(Response.Status.TOO_MANY_REQUESTS, "too many changes to this setting this hour"),
+                    () -> settingAllowed(name) ? null : err(Response.Status.FORBIDDEN, "not allowed"),
+                    () -> {
+                        if (version == null || !(raw instanceof List<?> list))
+                            return err(Response.Status.BAD_REQUEST, "the body is {\"domains\": [...], \"version\": \"<the version read>\"}");
+                        r[0] = AccountsPolicy.emailDomainsSetting(list);
+                        if (r[0].refusal() == null) return null;
+                        refused(name, r[0].refusal());
+                        return err(Response.Status.BAD_REQUEST, r[0].refusal());
+                    });
+            if (no != null) return no;
+            // one write per version, cluster-wide: the check below and the write commit later, in this request's
+            // transaction, so without the claim two writes that read the same version could both pass it
+            if (!AccountsPolicy.claimVersion((k, s) -> session.singleUseObjects().putIfAbsent(k, s), realm.getId(), name, version)) {
+                refused(name, "another change to this version is in progress or just made");
+                return err(Response.Status.CONFLICT, "the setting changed since it was read: read it again (after a minute, if it was changed back)");
+            }
             String stored = realm.getAttribute(attr);
             if (!AccountsPolicy.settingVersion(stored).equals(version)) {
                 refused(name, "the stored value changed since it was read");
                 return err(Response.Status.CONFLICT, "the setting changed since it was read: read it again");
             }
             List<String> before = entries(stored == null ? AccountsPolicy.DEFAULT_EMAIL_DOMAINS : stored);
-            String next = AccountsPolicy.emailDomainsStored(r.domains());
+            String next = AccountsPolicy.emailDomainsStored(r[0].domains());
             realm.setAttribute(attr, next);                      // this one key, never the realm representation
             Map<String, Object> rep = new LinkedHashMap<>();
-            rep.put("setting", name); rep.put("added", AccountsPolicy.added(before, r.domains()));
-            rep.put("removed", AccountsPolicy.removed(before, r.domains())); rep.put("count", r.domains().size());
+            rep.put("setting", name); rep.put("added", AccountsPolicy.added(before, r[0].domains()));
+            rep.put("removed", AccountsPolicy.removed(before, r[0].domains())); rep.put("count", r[0].domains().size());
             adminEvent.operation(OperationType.UPDATE).resource(ResourceType.REALM).resourcePath("stig-accounts", "settings", name).representation(rep).success();
             LOG.infof("STIG-ACCOUNTS settings %s realm=%s caller=%s added=%s removed=%s count=%d->%d", name, realm.getName(), caller(),
-                    rep.get("added"), rep.get("removed"), before.size(), r.domains().size());
-            return ok(Map.of("domains", r.domains(), "version", AccountsPolicy.settingVersion(next)));
+                    rep.get("added"), rep.get("removed"), before.size(), r[0].domains().size());
+            return ok(Map.of("domains", r[0].domains(), "version", AccountsPolicy.settingVersion(next)));
         }
 
         /** A stored comma list's non-blank entries, in order. */

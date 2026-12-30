@@ -12,6 +12,9 @@ inside the network namespace of a throwaway keycloak-cac container in lab mode, 
       named); a stale sign-in (401 with the step-up challenge); an unknown setting (404).
   S3  who is refused (403): an IdP auditor who is a direct member of the settings group (it holds query-users too),
       and a user manager who is not a member.
+  S4  the caller's rate comes first, and a version is written once: a non-member's refused GETs spend its read rate
+      (429 within 60 a minute, never more 403s); two PUTs of the same version at once (one 200, one 409, the
+      stored value is the winner's); a member's refused PUTs (400) spend its write rate (429 within 20 an hour).
 
   settings_lab_test.py --cacert root.crt --skill-scripts <keycloak-asd-stig/scripts> [--realm dod-cac]
   (AUTOMATION_SECRET in the environment: the lab container's stig-automation secret)
@@ -138,6 +141,9 @@ class Person:
             self.b = E.Browser(a.cacert)
         url, ver = fl.auth_url(extra=extra)
         k, u, p = self.b.go(url, None, redirect)
+        if k == "page" and 'id="stig-card-other"' in p:   # the card-first page: take "another sign-in method"
+            act, f = E.form(p, "stig-card-other"); f["cancel"] = "other"
+            k, u, p = self.b.go(act, f, redirect)
         if k == "page" and 'id="kc-form-login"' in p:
             act, f = E.form(p, "kc-form-login"); f.update({"username": self.username, "password": self.pw})
             k, u, p = self.b.go(act, f, redirect)
@@ -196,7 +202,8 @@ for p in (um, aud, um2):
 st0 = M.load_state() or M.new_state()
 for p, roles in ((um, ["idp-user-manager", "idp-email-domains-manager"]), (aud, ["idp-auditor"]), (um2, ["idp-user-manager"])):
     r_, out = quiet(M.apply_roles, kc, M.user(kc, p.username), roles, st0)
-    check("setup: the tooling grants %s %s" % (p.username.split(".")[1], roles), not isinstance(r_, BaseException), out[-200:])
+    check("setup: the tooling grants %s %s" % (p.username.split(".")[1], roles), not isinstance(r_, BaseException),
+          (out[-200:] + (" | %s" % str(r_)[:200] if isinstance(r_, BaseException) else "")).strip())
 # the auditor joins the settings group by hand, past the tooling's refusal: the extension must refuse it on its own
 kc.api("PUT", "/users/%s/groups/%s" % (aud.id, M.group_by_path(kc, G)["id"]))
 check("setup: the auditor is a direct member of %s (added by hand)" % G, G in M.admin_paths(kc, aud.id), M.admin_paths(kc, aud.id))
@@ -227,7 +234,10 @@ check("[S2] PUT with the version read before that change: 409, nothing written",
 st, hd, body = call(tm, "PUT", P, {"domains": [".mil", "*.com"], "version": sha(now)})
 check("[S2] PUT with a bad entry: 400, naming it, nothing written", st == 400 and "*.com" in json.dumps(body) and stored() == now, (st, body))
 st, hd, body = call(tm, "GET", "stig-accounts/settings/other")
-check("[S2] an unknown setting: 404", st == 404, (st, body))
+# through an onboarding client the admin-API profile refuses any path outside it before the route (fail closed), so an
+# unknown setting is that 403, never the route's 404
+check("[S2] an unknown setting: 403 from the admin-API profile (outside it), not the route's 404",
+      st == 403 and isinstance(body, dict) and body.get("error") == "not allowed", (st, body))
 evs = kc.api("GET", "/admin-events?max=200") or []
 ours = [e for e in evs if e.get("operationType") == "UPDATE" and "email-domains" in (e.get("resourcePath") or "")]
 rep_ = js(ours[0].get("representation") or "{}") if ours else {}
@@ -257,6 +267,48 @@ check("[S2] a PUT whose sign-in is older than max-auth-age (30 s): 401 with the 
 st, _, body = call(tm, "GET", P)
 check("[S2] ... while a GET with the same token still works (200)", st == 200, st)
 quiet(M.cmd_onboarding_client_setup, ns())
+
+# ===================================================================== S4: rate first, one write per version
+# a non-member's GETs are refused (403), and each one spends its read rate: a 429 comes within the minute's 60
+# (it spent one in S3, possibly freed since), and nothing but 403 before it
+seen4 = []
+for _ in range(62):
+    st, _, _ = call(tu, "GET", P)
+    seen4.append(st)
+    if st == 429:
+        break
+check("[S4] a non-member's refused GETs spend its read rate: 403s, then 429 within 61 calls",
+      seen4[-1:] == [429] and set(seen4[:-1]) <= {403} and len(seen4) <= 61, (len(seen4), sorted(set(seen4))))
+# two PUTs carrying the same version at once: one is written, the other 409, and the stored value is the winner's
+import threading
+v = sha(stored())
+lists = [[".mil", "race-a.example"], [".mil", "race-b.example"]]
+out4 = [None, None]
+go = threading.Barrier(2)
+def put(i):
+    go.wait()
+    out4[i] = call(tm, "PUT", P, {"domains": lists[i], "version": v})[0]
+ts = [threading.Thread(target=put, args=(i,)) for i in range(2)]
+[t.start() for t in ts]
+[t.join(60) for t in ts]
+won = [i for i in range(2) if out4[i] == 200]
+check("[S4] two PUTs of the same version at once: one 200 and one 409, and the stored value is the 200's",
+      sorted(out4, key=str) == [200, 409] and len(won) == 1 and stored() == ",".join(lists[won[0]]), (out4, stored()))
+now = stored()
+# a member's refused PUTs (a bad entry, 400) spend its write rate: a 429 within the hour's 20, nothing written
+seen4 = []
+for _ in range(21):
+    st, _, _ = call(tm, "PUT", P, {"domains": [".mil", "*.com"], "version": sha(stored())})
+    seen4.append(st)
+    if st == 429:
+        break
+check("[S4] a member's refused PUTs (400) spend its write rate: 400s, then 429 within 20 writes, nothing written",
+      seen4[-1:] == [429] and set(seen4[:-1]) <= {400} and stored() == now, (len(seen4), sorted(set(seen4))))
+
+# V-222447: one request carrying a Referer with a query, a fragment and digits, for the launcher's server-log gate
+st_r, _, _ = raw("GET", "/realms/%s/.well-known/openid-configuration" % REALM, None,
+                 {"Referer": "https://portal.lab.example/admin/settings/1234567890?q=x#frag"})
+check("[log] a request with a Referer (query, fragment, digits in its path) is served", st_r == 200, st_r)
 
 n = sum(res)
 print("\n%d/%d passed" % (n, len(res)))

@@ -1,0 +1,69 @@
+package mil.stig.keycloak;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/** The settings routes' two guards, as pure helpers the routes call (stig-accounts/settings/{name}):
+ *  - firstRefusal: the caller's rate is checked first, before who may use the setting and before the body, and the
+ *    first refusal answers without running the later checks. So a refused request spends the caller's rate, and a
+ *    non-member or a bad body can't write refusal lines without limit.
+ *  - claimVersion: one version of a setting can be written once, cluster-wide, so two writes that read the same value
+ *    can't both pass the version check before either commits.
+ *  The routes' own behaviour is in fgap/settings_lab_test.py. Run by build.sh. */
+public final class SettingsGuardsTest {
+    static int run = 0, failed = 0;
+    static void t(String n, Object got, Object want) {
+        run++; boolean ok = java.util.Objects.equals(got, want); if (!ok) failed++;
+        System.out.printf("%s  %-92s %s%n", ok ? "PASS" : "FAIL", n, ok ? "" : "got " + got + ", want " + want);
+    }
+
+    /** A check that records its name when run and answers `answer` (null lets the request through). */
+    static Supplier<String> check(List<String> ran, String name, String answer) {
+        return () -> { ran.add(name); return answer; };
+    }
+
+    public static void main(String[] a) {
+        // firstRefusal: the order, and the first refusal wins
+        List<String> ran = new ArrayList<>();
+        String r = AccountsPolicy.firstRefusal(check(ran, "rate", null), check(ran, "allowed", null), check(ran, "body", null));
+        t("firstRefusal: all three checks run, rate first, then who may, then the body", ran, List.of("rate", "allowed", "body"));
+        t("firstRefusal: nothing refused, so the request goes through (null)", r, null);
+
+        ran = new ArrayList<>();
+        r = AccountsPolicy.firstRefusal(check(ran, "rate", "429"), check(ran, "allowed", "403"), check(ran, "body", "400"));
+        t("firstRefusal: over the rate answers 429, even for a non-member with a bad body", r, "429");
+        t("firstRefusal: over the rate runs nothing after it (no refusal line from the later checks)", ran, List.of("rate"));
+
+        ran = new ArrayList<>();
+        r = AccountsPolicy.firstRefusal(check(ran, "rate", null), check(ran, "allowed", "403"), check(ran, "body", "400"));
+        t("firstRefusal: within the rate, a non-member is answered 403", r, "403");
+        t("firstRefusal: the rate was spent first, and the body wasn't read", ran, List.of("rate", "allowed"));
+
+        ran = new ArrayList<>();
+        r = AccountsPolicy.firstRefusal(check(ran, "rate", null), check(ran, "allowed", null), check(ran, "body", "400"));
+        t("firstRefusal: within the rate and allowed, a bad body is answered 400", r, "400");
+
+        // claimVersion over a fake single-use store: putIfAbsent is true only for a key not yet held
+        Set<String> held = new HashSet<>();
+        List<String> keys = new ArrayList<>();
+        List<Integer> lifespans = new ArrayList<>();
+        java.util.function.BiPredicate<String, Integer> store = (k, s) -> { keys.add(k); lifespans.add(s); return held.add(k); };
+
+        t("claimVersion: the first write of a version gets it", AccountsPolicy.claimVersion(store, "realm-1", "email-domains", "v1"), true);
+        t("claimVersion: a second write of the same version is refused (the race)",
+                AccountsPolicy.claimVersion(store, "realm-1", "email-domains", "v1"), false);
+        t("claimVersion: the key names the realm, the setting and the version",
+                keys.isEmpty() ? null : keys.get(0), "stig-accounts-setting:realm-1:email-domains:v1");
+        t("claimVersion: the claim lasts SETTING_CLAIM_SECONDS (60)", lifespans.isEmpty() ? null : lifespans.get(0), 60);
+        t("claimVersion: another version of the same setting is its own claim",
+                AccountsPolicy.claimVersion(store, "realm-1", "email-domains", "v2"), true);
+        t("claimVersion: the same version in another realm is its own claim",
+                AccountsPolicy.claimVersion(store, "realm-2", "email-domains", "v1"), true);
+
+        System.out.printf("SettingsGuardsTest: %d/%d passed%n", run - failed, run);
+        if (failed > 0) System.exit(1);
+    }
+}

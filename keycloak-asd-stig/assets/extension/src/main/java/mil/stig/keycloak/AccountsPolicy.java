@@ -621,6 +621,24 @@ final class AccountsPolicy {
     static final int SETTINGS_WRITES_PER_HOUR = 20, SETTINGS_READS_PER_MINUTE = 60;
     /** The settings write limit: never raised by classroom mode (that is for a class's account work, not realm settings). */
     static int settingsWriteLimit(Long classroomUntilMs, long nowMs) { return SETTINGS_WRITES_PER_HOUR; }
+    /** A settings route's checks after the client gate, in order: the caller's rate, then who may use the setting, then
+     *  the body. The first that refuses answers, and the later ones aren't run, so a refused request still spends the
+     *  caller's rate and can't log without limit. Each supplier answers null to let the request through. */
+    static <R> R firstRefusal(java.util.function.Supplier<R> rate, java.util.function.Supplier<R> allowed,
+                              java.util.function.Supplier<R> body) {
+        R r = rate.get();
+        if (r != null) return r;
+        r = allowed.get();
+        return r != null ? r : body.get();
+    }
+    static final int SETTING_CLAIM_SECONDS = 60;
+    /** Claims one version of a setting for one write, once in the cluster: only the first caller to present `version`
+     *  within SETTING_CLAIM_SECONDS gets true, so two writes that read the same value can't both pass the version check.
+     *  `putIfAbsent` is the single-use store's (key, lifespan in seconds). */
+    static boolean claimVersion(java.util.function.BiPredicate<String, Integer> putIfAbsent, String realmId, String name,
+                                String version) {
+        return putIfAbsent.test("stig-accounts-setting:" + realmId + ":" + name + ":" + version, SETTING_CLAIM_SECONDS);
+    }
     /** The set-up link's lifetime in seconds: the request's, never more than 24 h; default 12 h; invalid -> -1. */
     static int lifespan(Integer requested) {
         if (requested == null) return DEFAULT_LIFESPAN;
