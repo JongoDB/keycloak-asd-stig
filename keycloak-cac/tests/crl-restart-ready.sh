@@ -24,12 +24,24 @@ ready_before_refresh() {
   awk '/ready without waiting for the first refresh/ && !r { r = NR } /CRLs refreshed:/ && !c { c = NR }
        END { exit (r && (!c || r < c)) ? 0 : 1 }'
 }
-if [ "${1:-}" = "--self-test" ]; then   # the order rule on its own, no Docker
+# Which of the CRLs the source serves are stale - the rule cac-pki.sh's crl_expired applies when the cache is installed
+# (nextUpdate <= now, or none or unreadable): stdin "<name><TAB><nextUpdate as epoch seconds, or empty>" per line,
+# $1 = now (epoch seconds); prints the stale names, space-separated (nothing: every CRL is current). Any stale one
+# means the restarted container waits for the first refresh by design, so step 2b checks that branch instead.
+stale_crls() { :; }
+if [ "${1:-}" = "--self-test" ]; then   # the order rule and the stale-CRL selector on their own, no Docker
   printf 'start\nready without waiting for the first refresh\nCRLs refreshed: 19 ok, 0 failed\n' | ready_before_refresh || { echo "FAIL self-test: ready then refresh"; exit 1; }
   printf 'start\nready without waiting for the first refresh\n' | ready_before_refresh || { echo "FAIL self-test: ready, no refresh yet"; exit 1; }
   ! printf 'start\nCRLs refreshed: 19 ok, 0 failed\nready without waiting for the first refresh\n' | ready_before_refresh || { echo "FAIL self-test: refresh then ready"; exit 1; }
   ! printf 'start\nCRLs refreshed: 19 ok, 0 failed\n' | ready_before_refresh || { echo "FAIL self-test: no shortcut line"; exit 1; }
-  echo "PASS self-test: 4/4"; exit 0
+  f=0
+  st() { if [ "$2" = "$3" ]; then echo "PASS self-test: $1"; else f=$((f + 1)); echo "FAIL self-test: $1 (got '$2', want '$3')"; fi; }
+  st "every nextUpdate in the future: no stale CRL" "$(printf 'A.crl\t2000\nB.crl\t3000\n' | stale_crls 1000)" ""
+  st "one nextUpdate past: stale, naming it" "$(printf 'A.crl\t2000\nB.crl\t500\n' | stale_crls 1000)" "B.crl"
+  st "nextUpdate equal to now is stale (cac-pki.sh crl_expired: -le)" "$(printf 'A.crl\t1000\n' | stale_crls 1000)" "A.crl"
+  st "no or an unreadable nextUpdate is stale (fail closed, as crl_expired)" "$(printf 'A.crl\t\nB.crl\tx\n' | stale_crls 1000)" "A.crl B.crl"
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 4 stale-CRL cases"; exit 1; }
+  echo "PASS self-test: 8/8"; exit 0
 fi
 IMG="${1:?image}"; SRC="${2:-}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${CRL_RESTART_PORT:-18474}"
 GRACE=180; T="$(mktemp -d)"; N="kcc-crlrst-$$"; NET="$N-net"; VOL="$N-cache"
