@@ -106,7 +106,7 @@ public final class EmailDomainsSettingTest {
                 dg != null && !dg.matches("(?s).*[0-9]{10}.*"), true);
         String lng = refusal(l("*" + "a".repeat(300) + ".org"));
         t("a refused 300-character entry: the reason shows at most 64 characters of it",
-                lng != null && !lng.contains("a".repeat(65)), true);
+                lng != null && !lng.contains("a".repeat(64)), true);   // "*" plus 63 of the a's at most
         t("shownEntry: a newline is escaped, not dropped", AccountsPolicy.shownEntry("a\nb"), "a\\nb");
         t("shownEntry: an ordinary entry is shown as is", AccountsPolicy.shownEntry("*.mil"), "*.mil");
 
