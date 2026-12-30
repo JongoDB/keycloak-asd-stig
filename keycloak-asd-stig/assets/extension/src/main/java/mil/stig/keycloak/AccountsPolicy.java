@@ -626,7 +626,10 @@ final class AccountsPolicy {
      *  caller's rate and can't log without limit. Each supplier answers null to let the request through. */
     static <R> R firstRefusal(java.util.function.Supplier<R> rate, java.util.function.Supplier<R> allowed,
                               java.util.function.Supplier<R> body) {
-        return null;   // stub
+        R r = rate.get();
+        if (r != null) return r;
+        r = allowed.get();
+        return r != null ? r : body.get();
     }
     static final int SETTING_CLAIM_SECONDS = 60;
     /** Claims one version of a setting for one write, once in the cluster: only the first caller to present `version`
@@ -634,7 +637,7 @@ final class AccountsPolicy {
      *  `putIfAbsent` is the single-use store's (key, lifespan in seconds). */
     static boolean claimVersion(java.util.function.BiPredicate<String, Integer> putIfAbsent, String realmId, String name,
                                 String version) {
-        return true;   // stub
+        return putIfAbsent.test("stig-accounts-setting:" + realmId + ":" + name + ":" + version, SETTING_CLAIM_SECONDS);
     }
     /** The set-up link's lifetime in seconds: the request's, never more than 24 h; default 12 h; invalid -> -1. */
     static int lifespan(Integer requested) {

@@ -12,6 +12,9 @@ inside the network namespace of a throwaway keycloak-cac container in lab mode, 
       named); a stale sign-in (401 with the step-up challenge); an unknown setting (404).
   S3  who is refused (403): an IdP auditor who is a direct member of the settings group (it holds query-users too),
       and a user manager who is not a member.
+  S4  the caller's rate comes first, and a version is written once: a non-member's refused GETs spend its read rate
+      (429 within 60 a minute, never more 403s); two PUTs of the same version at once (one 200, one 409, the
+      stored value is the winner's); a member's refused PUTs (400) spend its write rate (429 within 20 an hour).
 
   settings_lab_test.py --cacert root.crt --skill-scripts <keycloak-asd-stig/scripts> [--realm dod-cac]
   (AUTOMATION_SECRET in the environment: the lab container's stig-automation secret)
@@ -257,6 +260,43 @@ check("[S2] a PUT whose sign-in is older than max-auth-age (30 s): 401 with the 
 st, _, body = call(tm, "GET", P)
 check("[S2] ... while a GET with the same token still works (200)", st == 200, st)
 quiet(M.cmd_onboarding_client_setup, ns())
+
+# ===================================================================== S4: rate first, one write per version
+# a non-member's GETs are refused (403), and each one spends its read rate: a 429 comes within the minute's 60
+# (it spent one in S3, possibly freed since), and nothing but 403 before it
+seen4 = []
+for _ in range(62):
+    st, _, _ = call(tu, "GET", P)
+    seen4.append(st)
+    if st == 429:
+        break
+check("[S4] a non-member's refused GETs spend its read rate: 403s, then 429 within 61 calls",
+      seen4[-1:] == [429] and set(seen4[:-1]) <= {403} and len(seen4) <= 61, (len(seen4), sorted(set(seen4))))
+# two PUTs carrying the same version at once: one is written, the other 409, and the stored value is the winner's
+import threading
+v = sha(stored())
+lists = [[".mil", "race-a.example"], [".mil", "race-b.example"]]
+out4 = [None, None]
+go = threading.Barrier(2)
+def put(i):
+    go.wait()
+    out4[i] = call(tm, "PUT", P, {"domains": lists[i], "version": v})[0]
+ts = [threading.Thread(target=put, args=(i,)) for i in range(2)]
+[t.start() for t in ts]
+[t.join(60) for t in ts]
+won = [i for i in range(2) if out4[i] == 200]
+check("[S4] two PUTs of the same version at once: one 200 and one 409, and the stored value is the 200's",
+      sorted(out4, key=str) == [200, 409] and len(won) == 1 and stored() == ",".join(lists[won[0]]), (out4, stored()))
+now = stored()
+# a member's refused PUTs (a bad entry, 400) spend its write rate: a 429 within the hour's 20, nothing written
+seen4 = []
+for _ in range(21):
+    st, _, _ = call(tm, "PUT", P, {"domains": [".mil", "*.com"], "version": sha(stored())})
+    seen4.append(st)
+    if st == 429:
+        break
+check("[S4] a member's refused PUTs (400) spend its write rate: 400s, then 429 within 20 writes, nothing written",
+      seen4[-1:] == [429] and set(seen4[:-1]) <= {400} and stored() == now, (len(seen4), sorted(set(seen4))))
 
 n = sum(res)
 print("\n%d/%d passed" % (n, len(res)))
