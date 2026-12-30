@@ -61,13 +61,19 @@ def variant(link=True, mapper_attr="department", idp=True):
     return e
 
 
-def assess(name, export):
+def assess(name, export, admin=None):
     d = tempfile.mkdtemp(prefix="assess-offline-")
     path = os.path.join(d, name + ".json")
     with open(path, "w") as f:
         json.dump(export, f)
+    extra = []
+    if admin is not None:
+        apath = os.path.join(d, name + "-admin.json")
+        with open(apath, "w") as f:
+            json.dump(admin, f)
+        extra = ["--admin-export", apath]
     out = os.path.join(d, "out")
-    p = subprocess.run([sys.executable, "-I", KCSTIG, "assess", "--export", path, "--out", out],
+    p = subprocess.run([sys.executable, "-I", KCSTIG, "assess", "--export", path] + extra + ["--out", out],
                        capture_output=True, text=True, timeout=120)
     res = os.path.join(out, "realm-one-asd-stig-assessment-results.json")
     checks = json.load(open(res))["checks"] if p.returncode == 0 and os.path.exists(res) else {}
@@ -122,6 +128,47 @@ del noroles["roles"]
 rc, nro = assess("no-roles", noroles)
 t("an export without client roles: the self-service link check never passes; assess says the roles are not in the export",
   status(nro, "realm.no_self_service_idp_link") != "pass" and rc != 0 and "not in the export" in last_err)
+
+# a partial export (admin console: Realm settings > Partial export) leaves out what it was not asked for. A check whose
+# data the export does not hold must never pass: assess stops and names what is missing.
+bare = variant(link=False)
+del bare["clients"], bare["roles"]
+rc, nb = assess("no-clients-no-roles", bare)
+t("an export without clients and roles: neither the self-service link check nor offline_access_removed passes; assess says what is not in the export",
+  status(nb, "realm.no_self_service_idp_link") != "pass" and status(nb, "realm.offline_access_removed") != "pass"
+  and rc != 0 and "not in the export" in last_err)
+
+noacc = variant(link=False)
+noacc["clients"] = [{"id": "c-app", "clientId": "app-one", "protocol": "openid-connect", "publicClient": True, "redirectUris": []}]
+del noacc["roles"]
+rc, na = assess("clients-without-roles", noacc)
+t("an export with clients but without roles: offline_access_removed never passes; assess says the roles are not in the export",
+  status(na, "realm.offline_access_removed") != "pass" and rc != 0 and "roles are not in the export" in last_err)
+
+nomap = variant(link=False)
+del nomap["identityProviderMappers"]
+rc, nm = assess("idp-without-mappers-key", nomap)
+t("an identity provider, and no identityProviderMappers in the export: assess finishes, and the mapper check is manual, saying the mappers are not in the export",
+  rc == 0 and status(nm, "idp.no_mapper_writes_identity_binding") == "manual"
+  and "mappers are not in the export" in (nm.get("idp.no_mapper_writes_identity_binding") or {}).get("evidence", ""))
+
+master = copy.deepcopy(BASE)
+master["realm"] = "master"
+master["clients"] = [{"id": "c-cli", "clientId": "admin-cli", "protocol": "openid-connect", "publicClient": True, "redirectUris": []}]
+master["users"] = []
+rc, mo = assess("admin-export-with-users", variant(link=False), admin=master)
+t("an admin-realm export holding users (none temporary): assess finishes and master.no_bootstrap_admin passes",
+  rc == 0 and status(mo, "master.no_bootstrap_admin") == "pass")
+tmpadm = copy.deepcopy(master)
+tmpadm["users"] = [{"username": "admin", "enabled": True, "attributes": {"is_temporary_admin": ["true"]}}]
+rc, mt = assess("admin-export-temporary-admin", variant(link=False), admin=tmpadm)
+t("an admin-realm export holding a temporary bootstrap admin: master.no_bootstrap_admin fails",
+  rc == 0 and status(mt, "master.no_bootstrap_admin") == "fail")
+nousers = copy.deepcopy(master)
+del nousers["users"]
+rc, mu = assess("admin-export-without-users", variant(link=False), admin=nousers)
+t("an admin-realm export without users (the admin console never exports them): master.no_bootstrap_admin never passes; assess says the users are not in the export",
+  status(mu, "master.no_bootstrap_admin") != "pass" and rc != 0 and "users are not in the export" in last_err)
 
 rc, none = assess("no-idp", variant(link=False, idp=False))
 t("assess finishes on an export with no identity provider", rc == 0 and bool(none))
