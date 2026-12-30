@@ -150,7 +150,7 @@ class H(BaseHTTPRequestHandler):
             if v is None:
                 c.pop(k, None)
             else:
-                c[k] = v
+                c[k] = v(now) if callable(v) else v   # a time claim is relative to this token's own iat
         return self.send(200, {"access_token": "%s.%s.sig" % (b64({"alg": "RS256", "typ": "JWT"}), b64(c)),
                                "expires_in": 300, "token_type": "Bearer"})
 
@@ -315,8 +315,8 @@ for name, claims, want in [
         ("an extra scope", {"scope": "profile %s" % SCOPE}, "expected exactly"),
         ("another azp", {"azp": "someone-else"}, "azp is 'someone-else'"),
         ("another issuer", {"iss": "https://elsewhere.test/realms/lab"}, "iss is"),
-        ("a lifetime of 900 s", {"exp": int(time.time()) + 900}, "lives 900 s"),
-        ("an iat two minutes ahead", {"iat": int(time.time()) + 120, "exp": int(time.time()) + 400}, "in the future"),
+        ("a lifetime of 900 s", {"exp": lambda now: now + 900}, "lives 900 s"),
+        ("an iat two minutes ahead", {"iat": lambda now: now + 120, "exp": lambda now: now + 400}, "in the future"),
         ("an ID token", {"typ": "ID"}, "not an access token")]:
     M_.reset(); M_.claims = claims
     code, out = run()
