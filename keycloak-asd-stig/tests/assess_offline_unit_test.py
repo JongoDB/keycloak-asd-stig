@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""kcstig.py assess, offline: every check's Admin API call is answered from the export, so a realm export assesses
+to the end. Runs assess on four small synthetic realm exports (placeholder names only) and checks that it finishes
+and that the two checks reading identity-provider mappers and the account client's manage-account composites see
+what each export holds. Keeps going after a failure; prints PASS/FAIL lines and "N/M passed". No Keycloak needed."""
+import copy, json, os, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KCSTIG = os.path.join(HERE, "..", "scripts", "kcstig.py")
+run = failed = 0
+
+
+def t(name, ok):
+    global run, failed
+    run += 1
+    if not ok:
+        failed += 1
+    print("%s  %s" % ("PASS" if ok else "FAIL", name))
+
+
+PROFILE = {"attributes": [
+    {"name": "username", "permissions": {"edit": ["admin"], "view": ["admin", "user"]}},
+    {"name": "binding_one", "permissions": {"edit": ["admin"], "view": ["admin"]},
+     "validations": {"cac-identity-guard": {"unique": "true"}}}], "unmanagedAttributePolicy": "ADMIN_VIEW"}
+BASE = {
+    "realm": "realm-one", "enabled": True, "sslRequired": "all", "keycloakVersion": "26.8.2",
+    "browserFlow": "browser", "directGrantFlow": "direct grant", "resetCredentialsFlow": "reset credentials",
+    "authenticationFlows": [
+        {"id": "f1", "alias": "browser", "providerId": "basic-flow", "topLevel": True, "builtIn": True,
+         "authenticationExecutions": [{"authenticator": "auth-cookie", "requirement": "ALTERNATIVE", "priority": 10,
+                                       "authenticatorFlow": False}]},
+        {"id": "f2", "alias": "direct grant", "providerId": "basic-flow", "topLevel": True, "builtIn": True,
+         "authenticationExecutions": []},
+        {"id": "f3", "alias": "reset credentials", "providerId": "basic-flow", "topLevel": True, "builtIn": True,
+         "authenticationExecutions": []}],
+    "authenticatorConfig": [], "requiredActions": [],
+    "clients": [{"id": "c-account", "clientId": "account", "protocol": "openid-connect", "publicClient": True,
+                 "redirectUris": []}],
+    "roles": {"realm": [], "client": {"account": [
+        {"name": "manage-account", "composite": True, "composites": {"client": {"account": ["manage-account-links"]}}},
+        {"name": "manage-account-links", "composite": False}]}},
+    "identityProviders": [{"alias": "idp-one", "providerId": "oidc", "enabled": True, "config": {}}],
+    "identityProviderMappers": [{"name": "department", "identityProviderAlias": "idp-one",
+                                 "identityProviderMapper": "hardcoded-attribute-idp-mapper",
+                                 "config": {"attribute": "department", "attribute.value": "one"}}],
+    "components": {"org.keycloak.userprofile.UserProfileProvider": [
+        {"name": "declarative-user-profile", "providerId": "declarative-user-profile",
+         "config": {"kc.user.profile.config": [json.dumps(PROFILE)]}}]},
+    "attributes": {}, "enabledEventTypes": [], "eventsListeners": [],
+}
+
+
+def variant(link=True, mapper_attr="department", idp=True):
+    e = copy.deepcopy(BASE)
+    if not link:
+        e["roles"]["client"]["account"][0].update(composite=False, composites={"client": {"account": []}})
+    e["identityProviderMappers"][0]["config"]["attribute"] = mapper_attr
+    if not idp:
+        e["identityProviders"], e["identityProviderMappers"] = [], []
+    return e
+
+
+def assess(name, export):
+    d = tempfile.mkdtemp(prefix="assess-offline-")
+    path = os.path.join(d, name + ".json")
+    with open(path, "w") as f:
+        json.dump(export, f)
+    out = os.path.join(d, "out")
+    p = subprocess.run([sys.executable, "-I", KCSTIG, "assess", "--export", path, "--out", out],
+                       capture_output=True, text=True, timeout=120)
+    res = os.path.join(out, "realm-one-asd-stig-assessment-results.json")
+    checks = json.load(open(res))["checks"] if p.returncode == 0 and os.path.exists(res) else {}
+    if p.returncode != 0:
+        print("      %s: rc %d, %s" % (name, p.returncode, (p.stderr.strip().splitlines() or ["?"])[-1][:160]))
+    return p.returncode, checks
+
+
+def status(checks, cid):
+    return (checks.get(cid) or {}).get("status")
+
+
+rc, linked = assess("with-link", variant(link=True))
+t("assess finishes on an export with an identity provider, a mapper and the account client", rc == 0 and bool(linked))
+t("the account client's manage-account composites are read: manage-account-links present -> fail",
+  status(linked, "realm.no_self_service_idp_link") == "fail")
+t("the identity-provider check runs (idp.admin_mfa_trust has a result)", status(linked, "idp.admin_mfa_trust") is not None)
+
+rc, unlinked = assess("no-link", variant(link=False))
+t("assess finishes on the same export without manage-account-links", rc == 0 and bool(unlinked))
+t("... and the self-service link check passes (an empty answer would not tell the two apart)",
+  status(unlinked, "realm.no_self_service_idp_link") == "pass")
+t("a mapper writing an ordinary attribute: idp.no_mapper_writes_identity_binding passes",
+  status(unlinked, "idp.no_mapper_writes_identity_binding") == "pass")
+
+rc, binding = assess("mapper-writes-binding", variant(link=False, mapper_attr="binding_one"))
+t("assess finishes on an export whose mapper writes an identity binding", rc == 0 and bool(binding))
+t("the provider's mappers are read: a mapper writing the binding -> idp.no_mapper_writes_identity_binding fails",
+  status(binding, "idp.no_mapper_writes_identity_binding") == "fail")
+
+rc, none = assess("no-idp", variant(link=False, idp=False))
+t("assess finishes on an export with no identity provider", rc == 0 and bool(none))
+
+print("\n%d/%d passed" % (run - failed, run))
+sys.exit(1 if failed else 0)

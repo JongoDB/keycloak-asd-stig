@@ -36,6 +36,9 @@ jobs:
         run: keycloak-cac/tests/chart-guards.sh
       - name: Keycloak learns a client's address from its own proxy only (proxy configs, env examples, keycloak-stig chart)
         run: bash keycloak-asd-stig/tests/proxy-trust-guards.sh
+      - name: kcstig.py assess finishes offline on a realm export (identity-provider mappers, the account client's composites)
+        if: ${{ !cancelled() }}   # runs, and shows its own result, even when the step above failed
+        run: python3 keycloak-asd-stig/tests/assess_offline_unit_test.py
       - name: Stale CRLs (issuer no longer an anchor) are pruned
         run: keycloak-cac/tests/crl-prune.sh
       - name: CRL list per X.509 form (the stock form keeps every expected CRL listed)
