@@ -133,7 +133,8 @@ check "restart: a revoked card is refused" "${cards##* }"
 
 # 2b. a slow source (8 s per file, ~19 x 8 s per refresh): ready from the cache, before the first refresh completes
 mirror 8
-R0=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); docker restart "$N" >/dev/null; S0=$(date +%s)
+R0=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); B=$(docker logs "$N" 2>&1 | wc -l | tr -d ' ')
+docker restart "$N" >/dev/null; S0=$(date +%s); K=${#res[@]}
 watch 300; S1=$(date +%s); R1=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true)
 check "slow source: healthy, every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "after $((S1 - S0))s: ${LAST:0:100}"
 check "slow source: ready BEFORE the first refresh completed (it does not gate readiness)" \
@@ -143,6 +144,10 @@ check "slow source: ... and that refresh still completes after ready (0 failed)"
   "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | cut -c1-90)"
 s=$(sample)
 check "slow source: still ready, every CRL installed, after the refresh" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "${s:0:100}"
+# if any 2b check failed, show what the restarted container said about its CRLs (its lines after the restart, by line
+# count rather than --since, as above), so the reason is in the log and not only the verdict
+for r in "${res[@]:$K}"; do [ "$r" = 1 ] || { echo "slow source: the container's CRL lines after the restart:"
+  docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | grep -E "^keycloak-cac|^cac-pki" | cut -c1-200 | head -40 || true; break; }; done
 
 # 2c. CAC_APPLY=false, slow source still up, full cache: NOT ready before the first refresh completed
 docker rm -f "$N" >/dev/null; run_kc -e CAC_APPLY=false; S0=$(date +%s)
