@@ -117,6 +117,20 @@ got, _ = granted(["idp-auditor"])
 check("guard: a /roles group the account was put in by hand is not recorded as granted", APPUM not in (got or []), got)
 MEMBER.discard(APPUM)
 
+# a settings group put on the account by hand (never granted, not in its entry) is not recorded at the next grant
+# of another role, and the grant warns about it so the operator grants it explicitly or removes it
+import contextlib, io
+MEMBER.add(SET)
+before = (M.load_allowlist().get("u-1") or {}).get("roles") or []
+out = io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    got, _ = granted(["idp-auditor"])
+check("a settings group added by hand (not in the entry) is not recorded at the next grant of another role",
+      SET not in before and SET not in (got or []), (before, got))
+check("... and the grant warns, naming it (STIG-ADMIN-SETTINGS-UNVETTED)",
+      "STIG-ADMIN-SETTINGS-UNVETTED" in out.getvalue() and SET in out.getvalue(), out.getvalue()[-200:])
+MEMBER.discard(SET)
+
 n = sum(res)
 print("\n%d/%d passed" % (n, len(res)))
 raise SystemExit(0 if n == len(res) else 1)
