@@ -72,6 +72,7 @@ If TLS terminates at nginx/HAProxy/F5, the proxy must request the client cert, v
 DoD trust store and pass it in a header. Then set in keycloak.conf:
 ```
 proxy-headers=xforwarded
+proxy-trusted-addresses=<the proxy's own address or CIDR>   # never 0.0.0.0/0
 spi-x509cert-lookup--provider=nginx         # or haproxy, apache, envoy
 spi-x509cert-lookup--nginx--ssl-client-cert=SSL_CLIENT_CERT
 spi-x509cert-lookup--nginx--ssl-cert-chain-prefix=CERT_CHAIN
@@ -79,6 +80,19 @@ spi-x509cert-lookup--nginx--certificate-chain-length=10
 spi-x509cert-lookup--nginx--trust-proxy-verification=false   # keep false: Keycloak re-validates
 ```
 Strip any client-supplied copy of that header at the proxy, and restrict Keycloak's port to the proxy only.
+Overwrite `X-Forwarded-For` at the proxy too (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`, not
+`$proxy_add_x_forwarded_for`, which keeps whatever the client sent as the first entry, the one Keycloak uses).
+
+**Card claims and the client address.** A card that maps to no account can be given a single-use claim ("No account
+uses this card"), at most 10 new claims an hour per client address (IPv6 per /64), counted on the address Keycloak
+resolved for the connection, never a header. So:
+- with `proxy-headers` set, that address is only as good as the proxy's `X-Forwarded-For`: overwrite it, and set
+  `proxy-trusted-addresses`, or a client can name its own address and reset its cap;
+- with a proxy in front and `proxy-headers` NOT set, every client has the proxy's address, so everyone behind it
+  shares one cap: more refusals, never more claims. Either tell Keycloak to trust that proxy (both settings above),
+  or accept the shared cap;
+- a deployment forbids card claims entirely with `STIG_CARD_CLAIM_ALLOWED=false` (the keycloak-stig chart sets it
+  from `stig.cardClaim.enabled`, default false), whatever a realm's `stig.card-claim.enabled` says.
 
 ## Card login latency: only the issuing CA's CRL is checked (stig-extensions)
 Keycloak 26.8.2 caches parsed CRLs, but `CertificateValidator.checkRevocationStatusUsingCRL` runs `CRLUtils.check`

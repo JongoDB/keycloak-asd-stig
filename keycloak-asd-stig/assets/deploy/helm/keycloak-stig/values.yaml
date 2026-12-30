@@ -42,6 +42,10 @@ ingress:
   className: nginx
   host: sso.example.mil
   edgeCaSecret: ""                  # namespace/secret with ca.crt = DoD anchors, for ingress-nginx auth-tls-secret
+  # edge mode: the ingress controller's pod addresses (CIDR or list), the only peers Keycloak takes X-Forwarded-For
+  # from (KC_PROXY_TRUSTED_ADDRESSES). Required for stig.cardClaim.enabled in edge mode: card claims are capped per
+  # client address, and an untrusted header would let a client reset the cap. Never 0.0.0.0/0.
+  proxyTrustedAddresses: ""
 
 stig:
   profile: {}                       # the kcstig profile (references/profile.md). keycloak.url is set by the chart.
@@ -49,6 +53,10 @@ stig:
   clientConfigMaps: []              # names of ConfigMaps owned by individual services, each with *.json client files
   verifySchedule: "17 3 * * *"
   notifyEmails: ""
+  # Card claims ("No account uses this card" -> the app's request page). Off: STIG_CARD_CLAIM_ALLOWED=false, so no
+  # claim is issued whatever the realm's stig.card-claim.enabled says. On: the realm attribute decides.
+  cardClaim:
+    enabled: false
 
 extraEnv: []
 resources:

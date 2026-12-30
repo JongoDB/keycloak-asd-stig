@@ -70,7 +70,7 @@ import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
  * The PORTAL operations - for an application page's onboarding client only (a token of a client carrying the admin-API
  * profile account-onboarding whose stig.admin-api.operations lists the operation; any other token: 403), each a write
  * needing an authentication no older than the client's max-auth-age (else 401 + the RFC 9470 challenge), each limited
- * to 20 per caller in any 60 minutes (429), each answered without any identifier beyond the account's id and username:
+ * to PORTAL_OPS_PER_HOUR (100) per caller in any 60 minutes, x4 while classroom mode runs (429), each answered without any identifier beyond the account's id and username:
  *   POST /users/{id}/reset-otp       remove the account's OTP authenticators, require CONFIGURE_TOTP at the next sign-in.
  *                                    200 {"removed": n}. Only for an account that signs in with a password (409).
  *   POST /users/{id}/reset-password  e-mail the account's address ON RECORD a link to set a new password (UPDATE_PASSWORD;
@@ -607,7 +607,8 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             return new Pre(null, u, ref);
         }
 
-        /** One portal write's rate slot (20 per caller and operation in any 60 minutes); false: refused (logged). */
+        /** One portal write's rate slot (PORTAL_OPS_PER_HOUR per caller and operation in any 60 minutes, x4 in classroom
+         *  mode); false: refused (logged). */
         private boolean portalRate(String op) {
             int limit = AccountsPolicy.rateLimit(AccountsPolicy.PORTAL_OPS_PER_HOUR, classroomUntil(currentApp), Time.currentTimeMillis());
             if (underRate("portal-" + op, limit)) return true;
