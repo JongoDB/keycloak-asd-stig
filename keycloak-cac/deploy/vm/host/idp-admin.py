@@ -3845,7 +3845,19 @@ def apply_roles(kc, u, roles, st):
             sys.exit("REFUSED: %s already holds realm-management roles nobody vetted (%s): revoke them first "
                      "(idp-admin.py revoke %s), then grant" % (u["username"], sorted(extra), u["username"]))
         try:
-            allowlist_put(kc, u, [g["path"] for g in grants], rm=expected, grants=grants)
+            # the record of what was granted: the vetted grants, plus every settings group (no grant of its own, see
+            # make_grants) granted now, or recorded before and still held - one taken away by hand is not recorded
+            # again, and one put on the account by hand is never recorded (it is named, for the operator to decide)
+            now_settings = {p_ for p_ in paths if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()}
+            held = [p_ for p_ in admin_paths(kc, u["id"]) if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()]
+            held_settings = [p_ for p_ in held if p_ in set(prev.get("roles") or [])]
+            unvetted = sorted(p_ for p_ in held if p_ not in held_settings and p_ not in now_settings)
+            if unvetted:
+                print("STIG-ADMIN-SETTINGS-UNVETTED user=%s is a member of %s, which no grant recorded: not recorded now; "
+                      "grant it explicitly (idp-admin.py grant %s ...) or take the account out of it"
+                      % (u["username"], ", ".join(unvetted), u["username"]), file=sys.stderr)
+            recorded = sorted({g["path"] for g in grants} | now_settings | set(held_settings))
+            allowlist_put(kc, u, recorded, rm=expected, grants=grants)
             for g in groups:
                 kc.api("PUT", "/users/%s/groups/%s" % (u["id"], g["id"]))
             if not rm_roles(kc, u["id"]) <= expected:
@@ -4725,9 +4737,14 @@ def group_live(kc, gid, cache=None):
     return out
 
 def make_grants(kc, paths, cache=None):
-    """[{id, path, roles}] for granted /roles groups: the group by ID and a snapshot of what it carries now."""
+    """[{id, path, roles}] for granted /roles groups: the group by ID and a snapshot of what it carries now. A settings
+    group (SETTINGS_ROLE_GROUPS) carries no realm-management role by design, so it is no grant for the gate to vet: it
+    is left out (the entry's `roles` still records it), and publish_allowlist keeps refusing an empty grant, which then
+    can only be an administrator group that has lost its roles."""
     out = []
     for p_ in sorted(set(paths)):
+        if p_.startswith("/roles/") and p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values():
+            continue
         g = group_by_path(kc, p_) or sys.exit("no group %s (run roles-setup)" % p_)
         out.append({"id": g["id"], "path": p_, "roles": sorted(group_live(kc, g["id"], cache) or [])})
     return out
@@ -4739,6 +4756,8 @@ def migrate_entry(kc, e):
         return False
     rec = set(e.get("rm_roles") or [])
     gr = []
+    # A settings group in `roles` would become an empty grant here, which publish_allowlist refuses. Not reachable
+    # today: settings groups came after grant snapshots, and every writer since gives an entry its grants.
     for p_ in [x for x in e.get("roles") or [] if isinstance(x, str) and x.startswith("/")]:
         g = group_by_path(kc, p_)
         if g:
