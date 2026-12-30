@@ -71,7 +71,7 @@ public final class EmailDomainsSettingTest {
         List<String> acc = domains(l(".mil", ".gov", "Example.com"));
         String stored = acc == null ? null : AccountsPolicy.emailDomainsStored(acc);
         t("stored as the reader's comma list", stored, ".mil,.gov,example.com");
-        t("round trip: a .mil address allowed", AccountsPolicy.emailDomainAllowed("x@unit.usmc.mil", stored), true);
+        t("round trip: a .mil address allowed", AccountsPolicy.emailDomainAllowed("x@lab.test.mil", stored), true);
         t("round trip: a .gov address allowed", AccountsPolicy.emailDomainAllowed("x@agency.gov", stored), true);
         t("round trip: example.com allowed", AccountsPolicy.emailDomainAllowed("x@example.com", stored), true);
         t("round trip: a subdomain of example.com refused (exact entry)", AccountsPolicy.emailDomainAllowed("x@a.example.com", stored), false);
@@ -108,6 +108,8 @@ public final class EmailDomainsSettingTest {
         t("a refused 300-character entry: the reason shows at most 64 characters of it",
                 lng != null && !lng.contains("a".repeat(64)), true);   // "*" plus 63 of the a's at most
         t("shownEntry: a newline is escaped, not dropped", AccountsPolicy.shownEntry("a\nb"), "a\\nb");
+        t("shownEntry: a line separator (U+2028) is escaped", AccountsPolicy.shownEntry("a\u2028b"), "a\\u2028b");
+        t("shownEntry: a paragraph separator (U+2029) is escaped", AccountsPolicy.shownEntry("a\u2029b"), "a\\u2029b");
         t("shownEntry: an ordinary entry is shown as is", AccountsPolicy.shownEntry("*.mil"), "*.mil");
 
         // the prerequisite, by the role catalogue: direct membership of /roles/idp-user-manager or /roles/idp-admin
