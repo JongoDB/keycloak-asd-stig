@@ -28,7 +28,9 @@ ready_before_refresh() {
 # (nextUpdate <= now, or none or unreadable): stdin "<name><TAB><nextUpdate as epoch seconds, or empty>" per line,
 # $1 = now (epoch seconds); prints the stale names, space-separated (nothing: every CRL is current). Any stale one
 # means the restarted container waits for the first refresh by design, so step 2b checks that branch instead.
-stale_crls() { :; }
+stale_crls() {
+  awk -F '\t' -v now="$1" '{ if ($2 !~ /^[0-9]+$/ || $2 + 0 <= now + 0) out = out (out == "" ? "" : " ") $1 } END { print out }'
+}
 if [ "${1:-}" = "--self-test" ]; then   # the order rule and the stale-CRL selector on their own, no Docker
   printf 'start\nready without waiting for the first refresh\nCRLs refreshed: 19 ok, 0 failed\n' | ready_before_refresh || { echo "FAIL self-test: ready then refresh"; exit 1; }
   printf 'start\nready without waiting for the first refresh\n' | ready_before_refresh || { echo "FAIL self-test: ready, no refresh yet"; exit 1; }
@@ -147,13 +149,30 @@ check "restart: a revoked card is refused" "${cards##* }"
 mirror 8
 R0=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); B=$(docker logs "$N" 2>&1 | wc -l | tr -d ' ')
 docker restart "$N" >/dev/null; S0=$(date +%s); K=${#res[@]}
+# which of the source's CRLs are past their nextUpdate as the container starts (by the image's own openssl and date):
+# any one, and the container waits for the first refresh by design (cac-entrypoint.sh), so that is the branch checked
+STALE=$(docker run --rm -v "$T/mirror:/m:ro" --entrypoint bash "$IMG" -c 'for f in /m/*.crl; do
+    nu=$( (openssl crl -inform DER -in "$f" -noout -nextupdate || openssl crl -in "$f" -noout -nextupdate) 2>/dev/null | sed -n "s/^nextUpdate=//p")
+    e=""; [ -z "$nu" ] || e=$(date -d "$nu" +%s 2>/dev/null || true); printf "%s\t%s\n" "${f##*/}" "$e"; done' | stale_crls "$S0")
 watch 300; S1=$(date +%s); R1=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true)
 check "slow source: healthy, every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "after $((S1 - S0))s: ${LAST:0:100}"
-check "slow source: ready BEFORE the first refresh completed (it does not gate readiness)" \
-  "$([ -n "$READY_AT" ] && docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
-for i in $(seq 1 150); do R2=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); [ "$R2" -gt "$R1" ] && break; sleep 2; done
-check "slow source: ... and that refresh still completes after ready (0 failed)" \
-  "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | cut -c1-90)"
+if [ -z "$STALE" ]; then
+  echo "slow source: every CRL from the source is current: checking the shortcut (ready before the first refresh)"
+  check "slow source: ready BEFORE the first refresh completed (it does not gate readiness)" \
+    "$([ -n "$READY_AT" ] && docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
+  for i in $(seq 1 150); do R2=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); [ "$R2" -gt "$R1" ] && break; sleep 2; done
+  check "slow source: ... and that refresh still completes after ready (0 failed)" \
+    "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | cut -c1-90)"
+else
+  echo "slow source: $(wc -w <<<"$STALE" | tr -d ' ') CRL(s) from the source past nextUpdate ($STALE): checking the stale branch (readiness waits for the first refresh, by design)"
+  named=$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | sed -n 's/.*past nextUpdate .*readiness waits for it): //p' | tail -1)
+  check "slow source, stale CRL(s): NOT ready before the first refresh completed (readiness waits for it)" \
+    "$([ -n "$READY_AT" ] && ! docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && [ "$R1" -gt "$R0" ] && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
+  check "slow source, stale CRL(s): the container names exactly those as past nextUpdate" \
+    "$([ "$(tr ' ' '\n' <<<"$named" | grep . | sort | tr '\n' ' ')" = "$(tr ' ' '\n' <<<"$STALE" | sort | tr '\n' ' ')" ] && echo 1 || echo 0)" "named: ${named:0:90}"
+  check "slow source, stale CRL(s): the first refresh completed (0 failed)" \
+    "$(grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))")" | head -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | grep "CRLs refreshed:" | head -1 | cut -c1-90)"
+fi
 s=$(sample)
 check "slow source: still ready, every CRL installed, after the refresh" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "${s:0:100}"
 # if any 2b check failed, show what the restarted container said about its CRLs (its lines after the restart, by line
