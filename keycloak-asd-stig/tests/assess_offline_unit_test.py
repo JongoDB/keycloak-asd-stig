@@ -145,6 +145,24 @@ rc, na = assess("clients-without-roles", noacc)
 t("an export with clients but without roles: offline_access_removed never passes; assess says the roles are not in the export",
   status(na, "realm.offline_access_removed") != "pass" and rc != 0 and "roles are not in the export" in last_err)
 
+noclients = variant(link=True)
+del noclients["clients"]
+rc, nc = assess("roles-without-clients", noclients)
+t("an export with roles but without clients: the self-service link check never passes; assess says the clients are not in the export",
+  status(nc, "realm.no_self_service_idp_link") != "pass" and rc != 0 and "clients are not in the export" in last_err)
+
+legacy = variant(link=False)
+del legacy["roles"]
+legacy["defaultRoles"] = ["offline_access"]
+rc, lg = assess("legacy-default-roles-without-roles", legacy)
+t("an export with the older defaultRoles list but without roles: realm.no_default_admin_roles never passes; assess says the roles are not in the export",
+  status(lg, "realm.no_default_admin_roles") != "pass" and rc != 0 and "roles are not in the export" in last_err)
+
+rc, plain = assess("plain-no-admin-export", variant(link=False))
+masters = {k: v.get("status") for k, v in plain.items() if k.startswith("master.")}
+t("a plain export with no admin export: every master.* check is manual, none passes (the stand-in admin realm judges nothing)",
+  rc == 0 and bool(masters) and set(masters.values()) == {"manual"} and status(plain, "master.no_bootstrap_admin") == "manual")
+
 nomap = variant(link=False)
 del nomap["identityProviderMappers"]
 rc, nm = assess("idp-without-mappers-key", nomap)
