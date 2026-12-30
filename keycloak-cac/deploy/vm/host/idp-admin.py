@@ -3846,10 +3846,17 @@ def apply_roles(kc, u, roles, st):
                      "(idp-admin.py revoke %s), then grant" % (u["username"], sorted(extra), u["username"]))
         try:
             # the record of what was granted: the vetted grants, plus every settings group (no grant of its own, see
-            # make_grants) granted now or still held - one taken away by hand is not recorded again
-            held_settings = [p_ for p_ in admin_paths(kc, u["id"]) if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()]
-            recorded = sorted({g["path"] for g in grants} | {p_ for p_ in paths if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()}
-                              | set(held_settings))
+            # make_grants) granted now, or recorded before and still held - one taken away by hand is not recorded
+            # again, and one put on the account by hand is never recorded (it is named, for the operator to decide)
+            now_settings = {p_ for p_ in paths if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()}
+            held = [p_ for p_ in admin_paths(kc, u["id"]) if p_[len("/roles/"):] in SETTINGS_ROLE_GROUPS.values()]
+            held_settings = [p_ for p_ in held if p_ in set(prev.get("roles") or [])]
+            unvetted = sorted(p_ for p_ in held if p_ not in held_settings and p_ not in now_settings)
+            if unvetted:
+                print("STIG-ADMIN-SETTINGS-UNVETTED user=%s is a member of %s, which no grant recorded: not recorded now; "
+                      "grant it explicitly (idp-admin.py grant %s ...) or take the account out of it"
+                      % (u["username"], ", ".join(unvetted), u["username"]), file=sys.stderr)
+            recorded = sorted({g["path"] for g in grants} | now_settings | set(held_settings))
             allowlist_put(kc, u, recorded, rm=expected, grants=grants)
             for g in groups:
                 kc.api("PUT", "/users/%s/groups/%s" % (u["id"], g["id"]))
