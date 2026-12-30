@@ -141,6 +141,9 @@ class Person:
             self.b = E.Browser(a.cacert)
         url, ver = fl.auth_url(extra=extra)
         k, u, p = self.b.go(url, None, redirect)
+        if k == "page" and 'id="stig-card-other"' in p:   # the card-first page: take "another sign-in method"
+            act, f = E.form(p, "stig-card-other"); f["cancel"] = "other"
+            k, u, p = self.b.go(act, f, redirect)
         if k == "page" and 'id="kc-form-login"' in p:
             act, f = E.form(p, "kc-form-login"); f.update({"username": self.username, "password": self.pw})
             k, u, p = self.b.go(act, f, redirect)
@@ -199,7 +202,8 @@ for p in (um, aud, um2):
 st0 = M.load_state() or M.new_state()
 for p, roles in ((um, ["idp-user-manager", "idp-email-domains-manager"]), (aud, ["idp-auditor"]), (um2, ["idp-user-manager"])):
     r_, out = quiet(M.apply_roles, kc, M.user(kc, p.username), roles, st0)
-    check("setup: the tooling grants %s %s" % (p.username.split(".")[1], roles), not isinstance(r_, BaseException), out[-200:])
+    check("setup: the tooling grants %s %s" % (p.username.split(".")[1], roles), not isinstance(r_, BaseException),
+          (out[-200:] + (" | %s" % str(r_)[:200] if isinstance(r_, BaseException) else "")).strip())
 # the auditor joins the settings group by hand, past the tooling's refusal: the extension must refuse it on its own
 kc.api("PUT", "/users/%s/groups/%s" % (aud.id, M.group_by_path(kc, G)["id"]))
 check("setup: the auditor is a direct member of %s (added by hand)" % G, G in M.admin_paths(kc, aud.id), M.admin_paths(kc, aud.id))
@@ -230,7 +234,10 @@ check("[S2] PUT with the version read before that change: 409, nothing written",
 st, hd, body = call(tm, "PUT", P, {"domains": [".mil", "*.com"], "version": sha(now)})
 check("[S2] PUT with a bad entry: 400, naming it, nothing written", st == 400 and "*.com" in json.dumps(body) and stored() == now, (st, body))
 st, hd, body = call(tm, "GET", "stig-accounts/settings/other")
-check("[S2] an unknown setting: 404", st == 404, (st, body))
+# through an onboarding client the admin-API profile refuses any path outside it before the route (fail closed), so an
+# unknown setting is that 403, never the route's 404
+check("[S2] an unknown setting: 403 from the admin-API profile (outside it), not the route's 404",
+      st == 403 and isinstance(body, dict) and body.get("error") == "not allowed", (st, body))
 evs = kc.api("GET", "/admin-events?max=200") or []
 ours = [e for e in evs if e.get("operationType") == "UPDATE" and "email-domains" in (e.get("resourcePath") or "")]
 rep_ = js(ours[0].get("representation") or "{}") if ours else {}
@@ -297,6 +304,11 @@ for _ in range(21):
         break
 check("[S4] a member's refused PUTs (400) spend its write rate: 400s, then 429 within 20 writes, nothing written",
       seen4[-1:] == [429] and set(seen4[:-1]) <= {400} and stored() == now, (len(seen4), sorted(set(seen4))))
+
+# V-222447: one request carrying a Referer with a query, a fragment and digits, for the launcher's server-log gate
+st_r, _, _ = raw("GET", "/realms/%s/.well-known/openid-configuration" % REALM, None,
+                 {"Referer": "https://portal.lab.example/admin/settings/1234567890?q=x#frag"})
+check("[log] a request with a Referer (query, fragment, digits in its path) is served", st_r == 200, st_r)
 
 n = sum(res)
 print("\n%d/%d passed" % (n, len(res)))
