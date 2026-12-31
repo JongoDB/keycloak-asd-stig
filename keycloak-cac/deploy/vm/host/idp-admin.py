@@ -11,13 +11,13 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
   idp-admin.py entra --tenant <id> --client-id <appId> [--secret-file /srv/idp/secrets/entra_client_secret] [--enable]
         Microsoft Entra ID as a brokered OIDC provider (alias `entra`), members of the config's entra.memberDomain only. First broker login
         never creates an account and never matches by name or e-mail: it links only to the account whose admin-set
-        entra_oid equals the token's oid. Post broker login: administrators (any realm-management role) must also
-        pass Keycloak TOTP, and are REFUSED if they hold none (no enrolment after Entra's single factor) - unless
-        that sign-in's ID token, from a tenant `entra-mfa` trusts, reports Entra's MFA (amr contains "mfa");
-        everyone gets the concurrent-session limit. A re-run keeps the trusted tenants as they are.
+        entra_oid equals the token's oid. Post broker login: every Entra sign-in must also pass Keycloak TOTP -
+        an account with none is asked to enrol one, except an administrator (any realm-management role), who is
+        REFUSED (no enrolment after Entra's single factor) - unless that sign-in's ID token, from a tenant
+        `entra-mfa` trusts, reports Entra's MFA (amr contains "mfa"); everyone gets the concurrent-session limit. A re-run keeps the trusted tenants as they are.
         Created DISABLED unless --enable. Idempotent.
   idp-admin.py entra-mfa [--show | --trust-tenant <tid>... | --off | --remove-condition]
-        whose MFA counts as an administrator's second factor after an Entra sign-in: the config's
+        whose MFA counts as the second factor after an Entra sign-in: the config's
         entra.mfaTrustedTenants (default), the given tenants (a lab) or none. Fails closed: another tenant, no or a
         malformed amr, a guest, no config - the second factor is still required. Per sign-in, never stored on the
         user; audit line STIG-ADMIN-SECOND-FACTOR-IDP-MFA accepted|refused, event details stig_idp_mfa*. Removes the
@@ -568,16 +568,18 @@ def first_broker_flow(kc, alias, tenant, autolink_domain=None):
     return first
 
 IDP_MFA_COND = "conditional-stig-idp-mfa-unproven"
-POST_BROKER_SUB = POST_BROKER + " - administrators prove MFA"
-POST_BROKER_SUB_SHAPE = ["conditional-stig-administrator", IDP_MFA_COND, "stig-admin-second-factor-required", "auth-otp-form"]
+POST_BROKER_SUB = POST_BROKER + " - MFA when the provider did not vouch"          # every identity-provider sign-in
+POST_BROKER_ADMINS = POST_BROKER + " - administrators: a factor already enrolled"  # nested in it
+POST_BROKER_PREVIOUS = POST_BROKER + " - administrators prove MFA"                 # the administrators-only sub-flow it replaces
+ADMIN_COND, ADMIN_GATE, OTP_FORM = "conditional-stig-administrator", "stig-admin-second-factor-required", "auth-otp-form"
+POST_BROKER_SUB_WANT = [(IDP_MFA_COND, "REQUIRED"), ("SUB:" + POST_BROKER_ADMINS, "CONDITIONAL"), (OTP_FORM, "REQUIRED")]
+POST_BROKER_ADMINS_WANT = [(ADMIN_COND, "REQUIRED"), (ADMIN_GATE, "REQUIRED")]
 AMR_MAPPER = "amr evidence"     # the earlier per-user record of Entra's amr (entra_amr); retired, removed by entra / entra-mfa
 
 def idp_mfa_cfg(alias, tenants):
     """stig-extensions IdpMfaEvidence: only `alias`, only these tenants, only amr containing "mfa". No tenants: never."""
     return {"stig.idp-mfa.idp-alias": alias, "stig.idp-mfa.trusted-tenants": "##".join(t.lower() for t in tenants),
             "stig.idp-mfa.accept-amr": "mfa", "stig.idp-mfa.accept-acr": ""}
-
-POST_BROKER_SUB_REQ = [(p_, "REQUIRED") for p_ in POST_BROKER_SUB_SHAPE]
 
 def _tenants(v):
     return sorted({t.lower() for t in re.split(r"##|[,\s]+", v or "") if t})
@@ -594,21 +596,39 @@ def live_idp_mfa(kc):
     c = live_idp_mfa_config(kc)
     return None if c is None else (c.get("stig.idp-mfa.idp-alias") or "entra", _tenants(c.get("stig.idp-mfa.trusted-tenants")))
 
+def _own(kc, alias):
+    """A flow's own executions (level 0 of its listing; a nested sub-flow's executions are below it), or None if absent."""
+    ex = kc.api("GET", "/authentication/flows/%s/executions" % q(alias), ok404=True)
+    return None if ex is None else [e for e in ex if e.get("level", 0) == 0]
+
+def _key(e):
+    return ("SUB:" + e["displayName"]) if e.get("authenticationFlow") else e.get("providerId")
+
+def _put_req(kc, parent, e, req):
+    kc.api("PUT", "/authentication/flows/%s/executions" % q(parent), dict(e, requirement=req))
+
 def idp_mfa_drift(kc, alias, tenants):
-    """Everything about the post-broker administrators' sub-flow that differs from the intended shape: the sub-flow
-    CONDITIONAL; exactly the four executions, in order, each REQUIRED; the condition's WHOLE configuration equal to
-    idp_mfa_cfg(alias, tenants) - accept-amr exactly "mfa", accept-acr empty (a console edit accepting "pwd", or any
-    acr, would let one factor through). [] = as intended."""
+    """Everything about the post-broker MFA sub-flow that differs from the intended shape: the sub-flow CONDITIONAL
+    and the administrators-only one it replaces gone; its own executions exactly the provider-MFA condition (REQUIRED),
+    the nested administrators' sub-flow (CONDITIONAL) and the OTP form (REQUIRED), in order; the nested one exactly the
+    administrator condition and the refusal of an administrator with no enrolled factor, each REQUIRED; the
+    condition's WHOLE configuration equal to idp_mfa_cfg(alias, tenants) - accept-amr exactly "mfa", accept-acr empty
+    (a console edit accepting "pwd", or any acr, would let one factor through). [] = as intended."""
     out = []
-    ex = kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER), ok404=True) or []
-    sub = [e for e in ex if e.get("level") == 0 and e.get("displayName") == POST_BROKER_SUB and e.get("authenticationFlow")]
+    top = _own(kc, POST_BROKER) or []
+    sub = [e for e in top if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB]
     if not sub:
         return ["the post-broker sub-flow %r is absent" % POST_BROKER_SUB]
     if sub[0].get("requirement") != "CONDITIONAL":
         out.append("the sub-flow is %s, expected CONDITIONAL" % sub[0].get("requirement"))
-    kids = [(e.get("providerId"), e.get("requirement")) for e in ex if e.get("level") == 1]
-    if kids != POST_BROKER_SUB_REQ:
-        out.append("the sub-flow is %s, expected %s" % (kids, POST_BROKER_SUB_REQ))
+    if any(e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_PREVIOUS for e in top):
+        out.append("the administrators-only sub-flow %r is still present" % POST_BROKER_PREVIOUS)
+    kids = [(_key(e), e.get("requirement")) for e in _own(kc, POST_BROKER_SUB) or []]
+    if kids != POST_BROKER_SUB_WANT:
+        out.append("the sub-flow is %s, expected %s" % (kids, POST_BROKER_SUB_WANT))
+    adm = [(_key(e), e.get("requirement")) for e in _own(kc, POST_BROKER_ADMINS) or []]
+    if adm != POST_BROKER_ADMINS_WANT:
+        out.append("the administrators' sub-flow is %s, expected %s" % (adm, POST_BROKER_ADMINS_WANT))
     c = live_idp_mfa_config(kc)
     if c is not None:
         want = idp_mfa_cfg(alias, tenants)
@@ -624,25 +644,38 @@ def idp_mfa_drift(kc, alias, tenants):
     return out
 
 def fix_idp_mfa(kc, alias, tenants):
-    """guard --fix: only ever NARROWS. Restores the requirements whose drift is weaker than intended (a DISABLED sub-flow
-    -> CONDITIONAL; the gate, the OTP form and the administrator condition -> REQUIRED) - never a REQUIRED sub-flow back
-    to CONDITIONAL, never the tenant-MFA condition up from DISABLED (both stricter; reported, left) - and resets the condition's configuration to idp_mfa_cfg(alias, the live tenants the config also
-    trusts). Never adds a tenant, an execution or a condition (an absent condition is the stricter shape already).
+    """guard --fix: only ever NARROWS. Restores each requirement whose drift is weaker than intended - the sub-flow
+    DISABLED -> CONDITIONAL; the nested administrators' sub-flow -> CONDITIONAL; the administrator condition, the
+    refusal and the OTP form -> REQUIRED - and resets the condition's configuration to idp_mfa_cfg(alias, the live
+    tenants the config also trusts). Never adds a tenant, an execution or a condition, and never lowers a stricter
+    requirement (a REQUIRED sub-flow stays REQUIRED).
+    The provider-MFA condition DISABLED (an operator's emergency stop: trust no provider's MFA) stays DISABLED - it is
+    never re-trusted - and the sub-flow is raised to REQUIRED: the condition is the sub-flow's only one, and a
+    CONDITIONAL sub-flow with no enabled condition is skipped, so left as it is nobody would meet a second factor.
     Returns what it changed."""
     done = []
-    for e in kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER), ok404=True) or []:
-        want = ("CONDITIONAL" if e.get("level") == 0 and e.get("displayName") == POST_BROKER_SUB and e.get("authenticationFlow")
-                else "REQUIRED" if e.get("level") == 1 and e.get("providerId") in POST_BROKER_SUB_SHAPE else None)
-        # never WIDEN, though both read as drift: a sub-flow made REQUIRED (the second factor always, no skipping) stays
-        # REQUIRED; the tenant-MFA condition DISABLED (an operator's emergency stop: every administrator needs a factor)
-        # stays DISABLED - raising either would re-enable accepting the tenant's MFA
-        if want == "CONDITIONAL" and e.get("requirement") == "REQUIRED":
-            continue
-        if e.get("providerId") == IDP_MFA_COND and e.get("requirement") == "DISABLED":
-            continue
-        if want and e.get("requirement") != want:
-            kc.api("PUT", "/authentication/flows/%s/executions" % q(POST_BROKER), dict(e, requirement=want))
-            done.append("%s %s -> %s" % (e.get("providerId") or e.get("displayName"), e.get("requirement"), want))
+    def put(parent, e, req, what):
+        _put_req(kc, parent, e, req); done.append("%s %s -> %s" % (what, e.get("requirement"), req))
+    sub = [e for e in _own(kc, POST_BROKER) or [] if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB]
+    kids = _own(kc, POST_BROKER_SUB) or []
+    stopped = any(e.get("providerId") == IDP_MFA_COND and e.get("requirement") == "DISABLED" for e in kids)
+    if sub:
+        r = sub[0].get("requirement")
+        if stopped and r != "REQUIRED":
+            put(POST_BROKER, sub[0], "REQUIRED", "the sub-flow (the provider-MFA condition is DISABLED)")
+        elif r not in ("CONDITIONAL", "REQUIRED"):
+            put(POST_BROKER, sub[0], "CONDITIONAL", "the sub-flow")
+    for e in kids:
+        k, r = _key(e), e.get("requirement")
+        if k == "SUB:" + POST_BROKER_ADMINS and r not in ("CONDITIONAL", "REQUIRED"):
+            put(POST_BROKER_SUB, e, "CONDITIONAL", "the administrators' sub-flow")
+        elif k == OTP_FORM and r != "REQUIRED":
+            put(POST_BROKER_SUB, e, "REQUIRED", OTP_FORM)
+        elif k == IDP_MFA_COND and r not in ("REQUIRED", "DISABLED"):
+            put(POST_BROKER_SUB, e, "REQUIRED", IDP_MFA_COND)
+    for e in _own(kc, POST_BROKER_ADMINS) or []:
+        if _key(e) in (ADMIN_COND, ADMIN_GATE) and e.get("requirement") != "REQUIRED":
+            put(POST_BROKER_ADMINS, e, "REQUIRED", _key(e))
     live = live_idp_mfa(kc)
     if live is not None:
         keep = sorted(set(live[1]) & {t.lower() for t in tenants}) if live[0] == alias else []
@@ -651,59 +684,64 @@ def fix_idp_mfa(kc, alias, tenants):
             done.append("condition reset to trust %s, amr mfa only, no acr" % (keep or "no tenant"))
     return done
 
+def _place(kc, parent, key, index):
+    """Raise `parent`'s own execution `key` until it sits at `index` among its own executions."""
+    while True:
+        own = _own(kc, parent)
+        i = [_key(e) for e in own].index(key)
+        if i <= index:
+            return
+        kc.api("POST", "/authentication/executions/%s/raise-priority" % own[i]["id"])
+
 def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
-    """Post broker login. An administrator (any realm-management role: stig-extensions' conditional-stig-administrator)
-    must pass Keycloak TOTP after an identity-provider sign-in - and one with NO enrolled second factor is refused
-    (stig-admin-second-factor-required), never offered enrolment after the provider's single factor - UNLESS this
-    sign-in's validated ID token, from `alias` and one of `mfa_tenants`, reports the tenant's MFA (amr contains "mfa";
-    conditional-stig-idp-mfa-unproven, which fails closed: no tenants = never). Then the concurrent-session limit,
-    for everyone."""
-    sub, want = POST_BROKER_SUB, POST_BROKER_SUB_SHAPE
-    if any(f["alias"] == POST_BROKER for f in kc.api("GET", "/authentication/flows")):
-        execs = kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER))
-        have = [e.get("providerId") for e in execs if e.get("level") == 1]
-        # An earlier shape becomes this one IN PLACE, in an order that is never weaker and never leaves the sub-flow
-        # absent: (1) extra CONDITIONS go first while another condition remains (conditions are ANDed, so one fewer
-        # makes the sub-flow run for more sign-ins - but a CONDITIONAL sub-flow with NO condition is skipped, so the
-        # last one waits); (2) the wanted executions are added, each condition WITH its configuration; (3) whatever
-        # extra is left goes.
-        conds = [e for e in execs if e.get("level") == 1 and (e.get("providerId") or "").startswith("conditional-")]
-        for e in list(conds):
-            if e.get("providerId") not in want and len(conds) > 1:
-                kc.api("DELETE", "/authentication/executions/%s" % e["id"]); conds = [c for c in conds if c["id"] != e["id"]]
+    """Post broker login. Every identity-provider sign-in whose validated ID token does not vouch for MFA - from
+    `alias`, one of `mfa_tenants`, amr containing "mfa"; conditional-stig-idp-mfa-unproven, which fails closed: no
+    tenants = never vouched - meets Keycloak's OTP form: an account with an OTP enters it, one with none is asked to
+    enrol one. An administrator (any realm-management role: stig-extensions' conditional-stig-administrator) with NO
+    enrolled second factor is refused first (stig-admin-second-factor-required), never offered enrolment after the
+    provider's single factor. Then the concurrent-session limit, for everyone.
+    An earlier shape becomes this one IN PLACE and never weaker: the new sub-flow is built DISABLED, complete, and only
+    then made CONDITIONAL, while the administrators-only sub-flow it replaces still runs; that one is deleted last."""
+    if not tenant:
+        raise RuntimeError("post broker flow needs the tenant id")
     # every brokered sign-in, through a new or an EXISTING link, must come from `alias` in `tenant` and carry the
     # admin-set entra_oid: a link someone else made (a delegate via the admin API, the user via the account console)
     # signs nobody in
-    if not tenant:
-        raise RuntimeError("post broker flow needs the tenant id")
     flow(kc, POST_BROKER, [("idp-require-admin-attribute-match", "REQUIRED", None),
                            ("user-session-limits", "REQUIRED",
           {"userRealmLimit": "3", "userClientLimit": "0", "behavior": "Deny new session",
            "errorMessage": "Maximum concurrent sessions reached. Log out of another session first."})])
-    # the condition is added WITH its configuration (flow() posts it on creation) and only then raised into place
-    subflow(kc, POST_BROKER, sub, "CONDITIONAL",
-            [("conditional-stig-administrator", "REQUIRED", None),
-             (IDP_MFA_COND, "REQUIRED", idp_mfa_cfg(alias, mfa_tenants)),
-             ("stig-admin-second-factor-required", "REQUIRED", None),
-             ("auth-otp-form", "REQUIRED", None)], first_position=True)
-    set_exec_config(kc, sub, IDP_MFA_COND, idp_mfa_cfg(alias, mfa_tenants))
-    seen = set()
-    for e in kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER)):    # (3) the leftovers of an earlier shape
-        if e.get("level") == 1:
-            if e.get("providerId") not in want or e.get("providerId") in seen:
+    have = [e for e in _own(kc, POST_BROKER) if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB]
+    building = "DISABLED" if not have or have[0].get("requirement") not in ("CONDITIONAL", "REQUIRED") else have[0]["requirement"]
+    # the condition is added WITH its configuration (flow() posts it on creation)
+    subflow(kc, POST_BROKER, POST_BROKER_SUB, building,
+            [(IDP_MFA_COND, "REQUIRED", idp_mfa_cfg(alias, mfa_tenants)), (OTP_FORM, "REQUIRED", None)], first_position=True)
+    set_exec_config(kc, POST_BROKER_SUB, IDP_MFA_COND, idp_mfa_cfg(alias, mfa_tenants))
+    subflow(kc, POST_BROKER_SUB, POST_BROKER_ADMINS, "CONDITIONAL",
+            [(ADMIN_COND, "REQUIRED", None), (ADMIN_GATE, "REQUIRED", None)])
+    _place(kc, POST_BROKER_SUB, IDP_MFA_COND, 0)
+    _place(kc, POST_BROKER_SUB, "SUB:" + POST_BROKER_ADMINS, 1)
+    for parent, want in ((POST_BROKER_ADMINS, {ADMIN_COND, ADMIN_GATE}),
+                         (POST_BROKER_SUB, {IDP_MFA_COND, OTP_FORM, "SUB:" + POST_BROKER_ADMINS})):
+        seen = set()
+        for e in _own(kc, parent):                     # the leftovers of an earlier shape
+            if _key(e) not in want or _key(e) in seen:
                 kc.api("DELETE", "/authentication/executions/%s" % e["id"])
-            seen.add(e.get("providerId"))
+            seen.add(_key(e))
+    for e in _own(kc, POST_BROKER):
+        if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB and e.get("requirement") != "CONDITIONAL":
+            _put_req(kc, POST_BROKER, e, "CONDITIONAL")       # complete now: it runs
+    for e in _own(kc, POST_BROKER):
+        if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_PREVIOUS:
+            kc.api("DELETE", "/authentication/executions/%s" % e["id"])     # last: replaced, never absent
+    _place(kc, POST_BROKER, "SUB:" + POST_BROKER_SUB, 0)
     set_exec_config(kc, POST_BROKER, "idp-require-admin-attribute-match", binding_cfg(alias, tenant))
-    ex = kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER))
-    got = [e.get("providerId") for e in ex if e.get("level") == 1]
-    top = [(e.get("providerId") or "SUB", e["requirement"]) for e in ex if e.get("level") == 0]
+    top = [(_key(e), e["requirement"]) for e in _own(kc, POST_BROKER)]
     if ("idp-require-admin-attribute-match", "REQUIRED") not in top:
         raise RuntimeError("post broker flow lacks a REQUIRED idp-require-admin-attribute-match: %s" % top)
-    if got != want:
-        raise RuntimeError("post broker sub-flow is %s, expected %s" % (got, want))
     drift = idp_mfa_drift(kc, alias, mfa_tenants)
     if drift or live_idp_mfa(kc) is None:
-        raise RuntimeError("the administrators' sub-flow is not as intended: %s" % (drift or "no tenant-MFA condition"))
+        raise RuntimeError("the post-broker MFA sub-flow is not as intended: %s" % (drift or "no tenant-MFA condition"))
     return POST_BROKER
 
 def remove_amr_mapper(kc, alias="entra"):
@@ -4552,7 +4590,7 @@ def clear_entra_amr(kc):
     return done
 
 def entra_mfa_report(kc, fix=False):
-    """guard: the administrators' post-broker sub-flow must be exactly as intended for the config's
+    """guard: the post-broker MFA sub-flow must be exactly as intended for the config's
     entra.mfaTrustedTenants (idp_mfa_drift: shape, requirements, the condition's WHOLE configuration), the retired amr
     mapper gone and no entra_amr stored. -> STIG-IDP-MFA-DRIFT lines. With fix=True it NARROWS only (fix_idp_mfa,
     the mapper removed, entra_amr cleared) and reports what it changed; it never widens the trust."""
@@ -4582,7 +4620,7 @@ def entra_mfa_report(kc, fix=False):
     return out
 
 def cmd_entra_mfa(a):
-    """Whose MFA counts as an administrator's second factor after an Entra sign-in: the tenants in the config's
+    """Whose MFA counts as the second factor after an Entra sign-in: the tenants in the config's
     entra.mfaTrustedTenants (or --trust-tenant, for a lab; --off for none). Rebuilds the post-broker sub-flow into
     its current shape if it is an earlier one (never leaving it absent), removes the retired amr mapper, verifies by
     re-reading. --show changes nothing."""
@@ -4591,7 +4629,7 @@ def cmd_entra_mfa(a):
         sys.exit("REFUSED: no entra identity provider (run idp-admin.py entra first)")
     before = live_idp_mfa(kc)
     print("entra-mfa: now %s" % (("trusting %s via %s" % (before[1] or "no tenant (never)", before[0])) if before
-                                 else "no tenant-MFA condition (an earlier post-broker shape: every administrator needs a second factor)"))
+                                 else "no tenant-MFA condition (an earlier post-broker shape, or removed: see the shape below)"))
     if a.show:
         for line in entra_mfa_report(kc):
             print(line)
@@ -4600,8 +4638,13 @@ def cmd_entra_mfa(a):
         sys.exit("REFUSED: --off, --trust-tenant and --remove-condition are exclusive")
     if getattr(a, "remove_condition", False):
         # before rolling the image back to one WITHOUT the condition's provider (a flow naming an unknown authenticator
-        # fails every brokered sign-in): delete just the condition. The sub-flow stays, so every administrator needs the
-        # enrolled second factor - stricter, never weaker. guard reports the shape as drift until entra-mfa runs again.
+        # fails every brokered sign-in): delete just the condition. It is the sub-flow's only condition, and a
+        # CONDITIONAL sub-flow with none is skipped, so the sub-flow is made REQUIRED FIRST: every identity-provider
+        # sign-in then meets the OTP form, and an administrator with no factor is still refused - stricter, never
+        # weaker. guard reports the shape as drift until entra-mfa runs again.
+        for e in _own(kc, POST_BROKER) or []:
+            if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB and e.get("requirement") != "REQUIRED":
+                _put_req(kc, POST_BROKER, e, "REQUIRED")
         gone = 0
         for e in kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER_SUB), ok404=True) or []:
             if e.get("providerId") == IDP_MFA_COND:
@@ -4609,8 +4652,8 @@ def cmd_entra_mfa(a):
         left = [e.get("providerId") for e in kc.api("GET", "/authentication/flows/%s/executions" % q(POST_BROKER_SUB), ok404=True) or []]
         if IDP_MFA_COND in left:
             sys.exit("FAILED: the condition is still in the sub-flow: %s" % left)
-        print("entra-mfa: removed %d tenant-MFA condition(s); sub-flow now %s - every administrator needs an enrolled second "
-              "factor. Safe to roll the image back." % (gone, left))
+        print("entra-mfa: removed %d tenant-MFA condition(s); sub-flow now REQUIRED, %s - every identity-provider sign-in "
+              "meets the OTP form, and an administrator with no enrolled factor is refused. Safe to roll the image back." % (gone, left))
         return
     tenants = [] if a.off else sorted({t.lower() for t in a.trust_tenant}) if a.trust_tenant else entra_mfa_wanted()
     for t in tenants:
@@ -4629,9 +4672,10 @@ def cmd_entra_mfa(a):
             print("entra-mfa: cleared the retired entra_amr on %d account(s)" % len(gone))
     after = live_idp_mfa(kc)
     print("entra-mfa: post broker %s" % flow_shape(kc, POST_BROKER))
-    print("entra-mfa: %s" % ("an administrator's Entra sign-in from tenant(s) %s whose ID token's amr contains \"mfa\" needs no "
-                             "further second factor; anything else (another tenant, no or malformed amr, a guest) still does" % after[1]
-                             if after[1] else "OFF: every administrator's Entra sign-in needs an enrolled second factor (or is refused)"))
+    print("entra-mfa: %s" % ("an Entra sign-in from tenant(s) %s whose ID token's amr contains \"mfa\" needs no further second "
+                             "factor; anything else (another tenant, no or malformed amr, a guest) meets the OTP form - an administrator "
+                             "with no enrolled factor is refused, anyone else is asked to enrol one" % after[1]
+                             if after[1] else "OFF: every Entra sign-in meets the OTP form (an administrator with no enrolled factor is refused)"))
     drift = entra_mfa_report(kc) if not a.trust_tenant and not a.off else []
     for line in drift:
         print(line, file=sys.stderr)
@@ -6145,10 +6189,10 @@ def build_parser():
     lc.add_argument("--cancel-all", action="store_true", help="withdraw EVERY pending link request in the realm (the realm-wide stop)")
     lc.set_defaults(fn=cmd_link_cac)
     am = sp.add_parser("entra-amr"); am.add_argument("username"); am.add_argument("--max", type=int, default=10); am.set_defaults(fn=cmd_entra_amr)
-    em = sp.add_parser("entra-mfa", help="which tenants' MFA counts as an administrator's second factor after an Entra sign-in")
+    em = sp.add_parser("entra-mfa", help="which tenants' MFA counts as the second factor after an Entra sign-in")
     em.add_argument("--show", action="store_true", help="show the live setting and any drift from the config; change nothing")
     em.add_argument("--trust-tenant", action="append", default=[], help="a tenant id (repeatable) instead of the config's entra.mfaTrustedTenants (a lab)")
-    em.add_argument("--off", action="store_true", help="trust no tenant's MFA (every administrator needs an enrolled second factor)")
+    em.add_argument("--off", action="store_true", help="trust no tenant's MFA (every Entra sign-in meets the OTP form)")
     em.add_argument("--remove-condition", action="store_true",
                     help="rollback: delete the condition itself (before running an image without stig-extensions' provider for it)")
     em.set_defaults(fn=cmd_entra_mfa)
