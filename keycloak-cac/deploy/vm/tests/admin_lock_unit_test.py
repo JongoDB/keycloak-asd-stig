@@ -250,6 +250,16 @@ direct += ["(entry point)" for n in main_calls if ast.unparse(n.func) == "a.fn"]
 t("the entry point calls run_command(a), and no other code calls a.fn(a)",
   (any(ast.unparse(n) == "run_command(a)" for n in main_calls), direct), (True, []))
 
+# 16. a wait that isn't a finite number (nan, inf, -inf), with the lock held, stops with the non-number message, not a traceback
+p = holder()
+try:
+    outs = [run("cmd_grant", on_host=True, env_wait=v)[0] for v in ("nan", "inf", "-inf")]
+finally:
+    p.kill(); p.wait()
+t("IDP_ADMIN_LOCK_WAIT=nan, inf or -inf, with the lock held, is refused like a non-number",
+  [o.split(" is not a number")[0] for o in outs],
+  ["exit msg: REFUSED: IDP_ADMIN_LOCK_WAIT=%r" % v for v in ("nan", "inf", "-inf")])
+
 n = len(res); f = res.count(False)
 print(("FAIL: %d of %d" % (f, n)) if f else "PASS: %d/%d" % (n, n))
 sys.exit(1 if f else 0)
