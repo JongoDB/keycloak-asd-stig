@@ -45,8 +45,10 @@ except m.LockBusy:
     got = "LockBusy"
 t("a lock whose holder was killed is free at once", got, "acquired")
 
-# 3. two commands never run at once: the second starts only after the first has ended
+# 3. two commands never run at once: the second starts only after the first has ended (on the IdP host: a config)
 m.LOCK = LOCK
+REAL_CFG = m.CFG
+m.CFG = {"KC_HOSTNAME": "x"}
 spans, mu = [], threading.Lock()
 def slow(a):
     s = time.monotonic(); time.sleep(0.4)
@@ -63,6 +65,7 @@ for x in th:
 spans.sort()
 t("two commands never run at once (a guard and a grant, say): the second starts after the first ends",
   (len(spans), len(spans) == 2 and spans[1][0] >= spans[0][1] - 0.01), (2, True))
+m.CFG = REAL_CFG
 
 # 4. a read-only command doesn't wait for the lock
 p = holder()
@@ -78,24 +81,39 @@ try:
 finally:
     p.kill(); p.wait()
 
-# 5-6. the command line: the timer's guard and an operator's grant, with the lock held elsewhere
-def cli(*args):
-    env = dict(os.environ, IDP_ADMIN_LOCK=LOCK, IDP_ADMIN_LOCK_WAIT="1")
-    r = subprocess.run([sys.executable, "-I", TOOL] + list(args), capture_output=True, text=True, env=env, timeout=60)
-    return r.returncode, r.stdout + r.stderr
+# 5-6. on the IdP host (a config), the timer's guard and an operator's grant, with the lock held elsewhere
+import contextlib, io
+def held_run(fn_name):
+    def fn(a):
+        pass
+    fn.__name__ = fn_name
+    class C:
+        pass
+    c = C(); c.fn = fn
+    saved = m.CFG; m.CFG = {"KC_HOSTNAME": "x"}; os.environ["IDP_ADMIN_LOCK_WAIT"] = "1"
+    err = io.StringIO(); code = None
+    try:
+        with contextlib.redirect_stderr(err):
+            m.run_command(c)
+    except SystemExit as e:
+        code = e.code
+    finally:
+        m.CFG = saved; os.environ.pop("IDP_ADMIN_LOCK_WAIT", None)
+    return code, err.getvalue() + (code if isinstance(code, str) else "")
 p = holder()
 try:
-    rc, out = cli("guard", "--fix")
+    code, out = held_run("cmd_guard")
     t("guard --fix with the lock held elsewhere: STIG-ADMIN-GUARD-SKIPPED, exit non-zero, never runs unlocked",
-      (rc != 0, "STIG-ADMIN-GUARD-SKIPPED" in out), (True, True))
-    rc, out = cli("grant", "someone", "idp-admin")
+      (code not in (0, None), "STIG-ADMIN-GUARD-SKIPPED" in out), (True, True))
+    code, out = held_run("cmd_grant")
     t("grant with the lock held elsewhere: refused, nothing changed",
-      (rc != 0, "REFUSED: another idp-admin.py command is running" in out), (True, True))
+      (code not in (0, None), "REFUSED: another idp-admin.py command is running" in out), (True, True))
 finally:
     p.kill(); p.wait()
 
-# 7. off the IdP host (no config), a command stops with the tool's own message, decided the way KC() decides it
-env = dict(os.environ, IDP_ADMIN_LOCK=os.path.join(D, "no-such-dir", "idp-admin.lock"))
+# 7. off the IdP host (no config), a command stops with the tool's own message, decided the way KC() decides it: with
+# the default lock path, so a lock taken off the host (in a /srv/idp/state that isn't there) would show here
+env = {k: v for k, v in os.environ.items() if k != "IDP_ADMIN_LOCK"}
 r = subprocess.run([sys.executable, "-I", TOOL, "grant", "someone", "idp-admin"], capture_output=True, text=True, env=env, timeout=60)
 t("off the IdP host, a command stops with KC()'s 'no <config>: run this ON the IdP host', not a traceback",
   (r.returncode != 0, ("no %s: run this ON the IdP host" % m.CFG_FILE) in r.stderr, "Traceback" in r.stderr), (True, True, False))
@@ -108,9 +126,11 @@ def run(fn_name, on_host, host=None, lock=None, env_wait=None, probe=True):
         if not probe:
             called.append(None); return
         try:
-            m.acquire_admin_lock(m.LOCK, 0); held = False
+            m.acquire_admin_lock(m.LOCK, 0).close(); held = False
         except m.LockBusy:
             held = True
+        except OSError:                 # no lock file can exist there: not held
+            held = False
         called.append(held)
     fn.__name__ = fn_name
     class A:
@@ -141,6 +161,14 @@ def run(fn_name, on_host, host=None, lock=None, env_wait=None, probe=True):
 # 8. (a) add-client --host from the operator's workstation: no local lock; the remote side takes its own
 out, called = run("cmd_add_client", on_host=False, host="idp-host", lock=os.path.join(D, "no-such-dir", "idp-admin.lock"))
 t("add-client --host from the workstation runs (it reaches the remote call), with no local lock", (out, called), ("returned", [False]))
+
+# 8a. ... and on the IdP host itself too: its ssh run to the host takes the lock, so the local run must not hold it
+out, called = run("cmd_add_client", on_host=True, host="idp-host")
+t("add-client --host on the IdP host runs without holding the local lock", (out, called), ("returned", [False]))
+
+# 8b. a command whose --host means something else (smtp's mail server) still takes the lock on the IdP host
+out, called = run("cmd_smtp", on_host=True, host="mail.example.test")
+t("smtp with its own --host still runs under the lock", (out, called), ("returned", [True]))
 
 # 9. (b) on a fresh IdP host, where the state directory doesn't exist yet: created as _write_json would, then locked
 fresh = os.path.join(D, "fresh", "state")

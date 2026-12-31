@@ -116,6 +116,12 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
   idp-admin.py user-delete <username>
   idp-admin.py user-create-pw <username> <email> <first> <last> <client>:<role> --temp-password-file F [--temporary]
         a password+MFA user (temporary password: change at first sign-in, then TOTP enrolment)
+
+One command at a time: on the IdP host every command except cert-check, check-clients and inheritance-statement takes
+the idp-admin.py lock (/srv/idp/state/idp-admin.lock) and holds it until it ends; a command that finds it held waits up
+to 480 s (guard) or 300 s (any other), then the guard reports STIG-ADMIN-GUARD-SKIPPED and exits 1 and any other command
+is refused, unchanged. IDP_ADMIN_LOCK_WAIT=<seconds> sets the wait. add-client --host takes no lock on the operator
+Mac; the IdP host's run takes it there.
 """
 import argparse, http.client, importlib.machinery, importlib.util, json, os, re, socket, ssl, subprocess, sys, time, urllib.parse
 
@@ -309,6 +315,7 @@ LOCK = os.environ.get("IDP_ADMIN_LOCK") or os.path.join(os.path.dirname(STATE), 
 LOCK_WAIT_GUARD = 480        # seconds: under the guard timer's 10-minute interval (a guard run takes about a minute)
 LOCK_WAIT_OPERATOR = 300
 READ_ONLY_COMMANDS = {"cmd_cert_check", "cmd_check_clients", "cmd_inheritance_statement"}   # no write of any kind
+HOST_COMMANDS = {"cmd_add_client", "cmd_check_clients"}     # --host: run on the IdP host over ssh, which takes the lock there
 
 class LockBusy(Exception):
     pass
@@ -341,12 +348,23 @@ def run_command(a):
     name = getattr(a.fn, "__name__", "")
     if name in READ_ONLY_COMMANDS:
         return a.fn(a)
+    if name in HOST_COMMANDS and getattr(a, "host", None):
+        return a.fn(a)                  # the IdP host's own run takes the lock there
+    if not CFG:
+        return a.fn(a)                  # off the IdP host (no config): KC() stops it with its own message
     guard_run = name == "cmd_guard"
-    wait = float(os.environ.get("IDP_ADMIN_LOCK_WAIT") or (LOCK_WAIT_GUARD if guard_run else LOCK_WAIT_OPERATOR))
-    if not os.path.isdir(os.path.dirname(LOCK)):
-        sys.exit("no %s: run this ON the IdP host (that directory holds the idp-admin.py lock)" % os.path.dirname(LOCK))
+    raw = os.environ.get("IDP_ADMIN_LOCK_WAIT")
     try:
+        wait = float(raw) if raw else (LOCK_WAIT_GUARD if guard_run else LOCK_WAIT_OPERATOR)
+    except ValueError:
+        sys.exit("REFUSED: IDP_ADMIN_LOCK_WAIT=%r is not a number of seconds; nothing was changed" % raw)
+    try:
+        # a fresh host has no state directory until the first write: create it the way _write_json does
+        os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
         held = acquire_admin_lock(LOCK, wait)
+    except OSError as ex:
+        sys.exit("REFUSED: cannot open the idp-admin.py lock %s (%s): run it as root on the IdP host; nothing was changed"
+                 % (LOCK, ex.strerror or ex))
     except LockBusy:
         if guard_run:
             print("STIG-ADMIN-GUARD-SKIPPED another idp-admin.py command held the lock for %ds: nothing was checked this run; "
