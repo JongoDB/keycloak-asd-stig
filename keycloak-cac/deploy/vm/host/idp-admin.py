@@ -3026,6 +3026,25 @@ def edipi_usernames(kc):
                        % (re.sub(r"[0-9]{6,}([0-9]{4})", r"******\1", n), u["id"]))
     return out
 
+def settings_unvetted(kc):
+    """REPORT ONLY: direct members of a settings group (SETTINGS_ROLE_GROUPS) whose allowlist entry does not record that
+    group - a membership added by hand, never granted. The setting's gate decides from membership alone, so the account
+    can change that setting. Nothing is changed: a membership the guard removed while a grant was still being written
+    would undo the grant. A read that fails ends the run (kc.api), never an empty report; a settings group that does
+    not exist has no members to report."""
+    allow, out = load_allowlist(), []
+    for group in sorted(SETTINGS_ROLE_GROUPS.values()):
+        path = "/roles/" + group
+        g = group_by_path(kc, path)
+        if not g:
+            continue
+        for m_ in paged(kc, "/groups/%s/members" % g["id"]):
+            if path not in ((allow.get(m_["id"]) or {}).get("roles") or []):
+                out.append("STIG-ADMIN-SETTINGS-UNVETTED user=%s group=%s: a member the allowlist does not record (added by "
+                           "hand?); it can change that setting - grant it (idp-admin.py grant %s ...) or take it out of %s; "
+                           "nothing changed" % (m_.get("username"), path, m_.get("username"), path))
+    return out
+
 def accounts_without_app_role(kc):
     """INFORMATION ONLY: enabled people (no service account, no administrator) who hold no role of any application
     client, directly or through a group - e.g. offboarded from an application by removing their last group
@@ -3756,6 +3775,7 @@ def cmd_guard(a):
         pending_invites += pending_cards_
         expired_links, pending_links = card_links(kc)
         misaligned += expired_links                     # REPORT ONLY: a link-cac request never completed in time
+        misaligned += settings_unvetted(kc)             # REPORT ONLY: a settings-group member no grant recorded
         pending_invites += pending_links
     except RuntimeError as e:
         print("guard: FAILED: %s" % e, file=sys.stderr); sys.exit(1)
