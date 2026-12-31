@@ -23,16 +23,22 @@ def ts_ns(line):
     return secs * 10**9 + int((m.group(2) or "").ljust(9, "0"))
 
 
-def split_at_refresh(lines):
+def iso_ns(ns):
+    """A time in nanoseconds since the epoch as RFC 3339 with nanoseconds (2026-12-31T09:46:38.209018209Z)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ns // 10**9)) + ".%09dZ" % (ns % 10**9)
+
+
+def split_at_refresh(lines, since_ns=None):
     """(window, after, refresh_ns): the lines logged up to the first refresh line's time (that line included), the
-    lines logged strictly later, and that time; with no refresh line, (lines, [], None). Judged by Docker's timestamps
+    lines logged strictly later, and that time; with no refresh line, (lines, [], None). With since_ns (the container's
+    start time, from the same daemon clock as the timestamps), a refresh line logged before it is never the mark. Judged by Docker's timestamps
     alone, never by position: a capture's stdout and stderr come one after the other, not interleaved. A line without a
     timestamp goes with the line before it."""
     stamped, t = [], None
     for l in lines:
         t = ts_ns(l) if ts_ns(l) is not None else t
         stamped.append((t, l))
-    times = [t for t, l in stamped if REFRESH in l and t is not None]
+    times = [t for t, l in stamped if REFRESH in l and t is not None and (since_ns is None or t >= since_ns)]
     if not times:
         return list(lines), [], None
     at = min(times)
@@ -53,6 +59,8 @@ def self_test():
         return "2026-12-31T09:46:%sZ %s" % (t, text)
     def missing_after(lines):
         return [l for l in split_at_refresh(lines)[1] if "STIG-CRL-MISSING" in l]
+    def missing_after_since(lines, since_ns):
+        return [l for l in split_at_refresh(lines, since_ns)[1] if "STIG-CRL-MISSING" in l]
     lines = [L("30.1", M), L("38.052766692", M), L("38.209018209", "cac-pki: CRLs refreshed: 19 replaced, 0 unchanged, 0 failed")]
     st("a MISSING line in the refresh's second, but before it, isn't after the refresh", missing_after(lines), [])
     lines = [L("38.209018209", "cac-pki: CRLs refreshed: 19 replaced"), L("39.3", M)]
@@ -69,7 +77,16 @@ def self_test():
     lines = [L("38.209018209", "cac-pki: CRLs refreshed: 19 replaced"), L("38.052766692", M)]
     st("a line listed after the refresh (the other stream) but logged before it isn't after it", missing_after(lines), [])
     st("a one-digit fraction is tenths of a second", ts_ns(L("38.5", "x")) % 10**9, 500000000)
-    print(("FAIL self-test: %d of 9" % f) if f else "PASS self-test: 9/9")
+    lines = [L("37.9", "cac-pki: CRLs refreshed: 19 replaced"), L("38.4", M), L("39.6", "cac-pki: CRLs refreshed: 19 replaced"), L("40.1", M)]
+    st("a refresh line logged before the restart (since_ns) isn't the mark", missing_after_since(lines, ts_ns(L("38.2", "x"))), [L("40.1", M)])
+    st("a time prints as RFC 3339 with nanoseconds, and reads back the same", (iso_ns(ts_ns(L("38.052766692", "x"))),
+       ts_ns(iso_ns(ts_ns(L("38.052766692", "x"))) + " x")), ("2026-12-31T09:46:38.052766692Z", ts_ns(L("38.052766692", "x"))))
+    lines = [L("38.5", M), L("38.5", "cac-pki: CRLs refreshed: 19 replaced")]
+    st("the refresh line and a line at its instant are in the start-up window", split_at_refresh(lines)[:2], (lines, []))
+    lines = [L("37.0", M), "  untimestamped, after a window line", L("38.5", "cac-pki: CRLs refreshed: 19 replaced"),
+             L("39.0", M), "  untimestamped, after a later line"]
+    st("a line without a timestamp goes with the line before it", split_at_refresh(lines)[:2], (lines[:3], lines[3:]))
+    print(("FAIL self-test: %d of 13" % f) if f else "PASS self-test: 13/13")
     return 1 if f else 0
 
 
