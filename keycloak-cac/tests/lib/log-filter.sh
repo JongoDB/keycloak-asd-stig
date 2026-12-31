@@ -4,9 +4,9 @@
 # (any case). Even the tests' own fixed values are withheld.
 #   . keycloak-cac/tests/lib/log-filter.sh;  docker logs "$N" 2>&1 | tail -20 | filter_log_lines
 #   bash keycloak-cac/tests/lib/log-filter.sh --self-test      # no Docker
-filter_log_lines() { cat; }
+filter_log_lines() { awk '{ if (tolower($0) ~ /token|secret|password|key=/) print "(withheld: names a credential)"; else print }'; }
 
-if [ "${1:-}" = "--self-test" ]; then
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run, not sourced
   f=0; W="(withheld: names a credential)"
   st() { if [ "$2" = "$3" ]; then echo "PASS self-test: $1"; else f=$((f + 1)); echo "FAIL self-test: $1 (got '$2', want '$3')"; fi; }
   st "a plain line is printed as it is" "$(printf 'keycloak-cac: CRLs refreshed: 19 ok\n' | filter_log_lines)" "keycloak-cac: CRLs refreshed: 19 ok"

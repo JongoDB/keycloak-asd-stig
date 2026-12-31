@@ -7,6 +7,7 @@
 # Lab mode (mock PKI, dev-file database), published on 127.0.0.1 only.
 #   keycloak-cac/tests/card-lockout.sh <image>
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container log lines name no credential
 IMG="${1:?image}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${CARD_TEST_PORT:-18445}"
 T="$(mktemp -d)"; NAME="kcc-card-lockout-$$"
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$T"; }; trap cleanup EXIT
@@ -15,7 +16,7 @@ docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8443" -e CAC_LAB_MODE=true -e K
   -e KC_BOOTSTRAP_ADMIN_USERNAME=bootstrap -e KC_BOOTSTRAP_ADMIN_PASSWORD=card-test-bootstrap-pw "$IMG" >/dev/null
 for i in $(seq 1 120); do
   docker exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 && break
-  docker inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { docker logs "$NAME" 2>&1 | tail -20; echo "FAIL container stopped"; exit 1; }
+  docker inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { docker logs "$NAME" 2>&1 | tail -20 | filter_log_lines; echo "FAIL container stopped"; exit 1; }
   sleep 5
 done
 L=/opt/keycloak/data/cac/lab

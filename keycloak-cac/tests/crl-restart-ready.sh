@@ -16,6 +16,7 @@
 #      is still refused (fail closed). The missing DoD CRL has no lab card, so the card half uses the lab CA's CRL.
 #   keycloak-cac/tests/crl-restart-ready.sh <image> [dir with the DoD CRLs]   (default: download them from crl.disa.mil)
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container log lines name no credential
 # Readiness came before the first refresh completed, judged by the ORDER of the two log lines (stdin: the
 # container's log since the restart) -- not by counting refreshes after the readiness poll returns, which a
 # slow FIPS start on a loaded runner can outlast: "ready without waiting for the first refresh"
@@ -179,7 +180,7 @@ check "slow source: still ready, every CRL installed, after the refresh" "$([ "$
 # if any 2b check failed, show what the restarted container said about its CRLs (its lines after the restart, by line
 # count rather than --since, as above), so the reason is in the log and not only the verdict
 for r in "${res[@]:$K}"; do [ "$r" = 1 ] || { echo "slow source: the container's CRL lines after the restart:"
-  docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | grep -E "^keycloak-cac|^cac-pki" | cut -c1-200 | head -40 || true; break; }; done
+  docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | grep -E "^keycloak-cac|^cac-pki" | cut -c1-200 | head -40 | filter_log_lines || true; break; }; done
 
 # 2c. CAC_APPLY=false, slow source still up, full cache: NOT ready before the first refresh completed
 docker rm -f "$N" >/dev/null; run_kc -e CAC_APPLY=false; S0=$(date +%s)
@@ -225,5 +226,5 @@ check "ready DEGRADED: a card whose issuer's CRL is missing is refused (fail clo
 s=$(sample)
 check "... while the container still reports ready" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "${s:0:100}"
 
-for r in "${res[@]}"; do [ "$r" = 1 ] || { docker logs "$N" 2>&1 | grep -E "^keycloak-cac|^cac-pki|ERROR" | tail -15; exit 1; }; done
+for r in "${res[@]}"; do [ "$r" = 1 ] || { docker logs "$N" 2>&1 | grep -E "^keycloak-cac|^cac-pki|ERROR" | tail -15 | filter_log_lines; exit 1; }; done
 echo "all ${#res[@]} checks passed"
