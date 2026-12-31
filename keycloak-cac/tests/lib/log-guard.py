@@ -14,10 +14,10 @@ both streams go to /dev/null or to a file under $T: &> X, > X 2>&1 (in that orde
 stream alone leaves the other printed (docker logs replays the container's stderr; an attached docker run passes it
 through). Whether a function's docker exec reads container text is decided by its stdout alone. A command continued
 with a trailing backslash, and a capture whose $( ) spans several lines, are read as one line, numbered by its first.
-Text that is cut before it is filtered (`cut -c`, `head -c`, `head --bytes`, `${VAR:0:N}`, `${VAR::N}`, a `%.Ns` anywhere
-in printf's format, or a variable
-that holds a cut of container text) counts as not filtered: the cut can remove a line's credential word and keep the
-value before it. filter_then_cut filters, then cuts.
+Text that is cut before it is filtered counts as not filtered: the cut can remove a line's credential word and keep the
+value before it. filter_then_cut filters, then cuts. The cuts it lists: `cut` with -c as its first option; `head` with
+-c (-c 90 or -c90) or --bytes as its first option; `${VAR:0:N}` and `${VAR::N}`; a `%.Ns` (flags and width allowed) in a
+format given straight after `printf`; and a variable that holds a cut of container text.
 Prints file:line for each one that does not pass through filter_log_lines (or filter_then_cut)."""
 import re, sys, glob, os
 LOGS = re.compile(r'(?:\bdocker|\$ENGINE)\s+logs\b')
