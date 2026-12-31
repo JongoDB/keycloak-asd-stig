@@ -183,7 +183,7 @@ with sync_playwright() as pw:
         intro = page.inner_text("#stig-card-intro")
         check("[layout %d] the introduction: US English, the organization's account and another method, no provider named" % w,
               intro.endswith("Or sign in with your organization's account, or use another method.") and "organisation" not in intro
-              and "Microsoft" not in intro and "Entra" not in intro, repr(intro[-90:]))
+              and "Microsoft" not in intro and "Entra" not in intro, repr(cut_filtered(intro, None)[-90:]))
         sw = page.evaluate("document.documentElement.scrollWidth")
         check("[layout %d] no horizontal scroll" % w, sw <= w, "scrollWidth %s" % sw)
         check("[layout %d] no blocked message on load" % w, not page.is_visible("#stig-card-blocked"))

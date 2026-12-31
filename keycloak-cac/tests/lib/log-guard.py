@@ -1,5 +1,5 @@
 """Names places in these test scripts (keycloak-cac/tests/*.sh) where container text reaches the job's output without
-filter_log_lines, within the forms described here; it reads no other file.
+filter_log_lines, in the forms it lists here; it reads no other file.
 Container text is what `docker logs` / `$ENGINE logs` return, what `docker run` / `$ENGINE run` prints (except a run
 whose first option is -d, which prints only the new container's id), and what a captured `docker exec` / `$ENGINE exec`
 returns (directly, or through a function in the same script whose body runs one, such as a health sample). It reaches
@@ -9,9 +9,11 @@ output when it is
     or a count (grep -c, wc -l);
   - captured into a variable (or copied whole into another, X="$Y") whose value is later printed the same way.
 A log read or a run that is not captured is judged as printed directly; an exec that is not captured prints that
-command's own output, which these scripts redirect or which is empty, and is not judged. Output whose stdout is sent to
-/dev/null or to a file under $T (>, 1>, &>) is quiet; a redirect of stderr alone (2>) is not. A command continued with a trailing backslash, and a capture whose $( ) spans several lines, are
-read as one line, numbered by its first.
+command's own output, which these scripts redirect or which is empty, and is not judged. Output is quiet only when
+both streams go to /dev/null or to a file under $T: &> X, > X 2>&1 (in that order), or > X 2> Y. A redirect of one
+stream alone leaves the other printed (docker logs replays the container's stderr; an attached docker run passes it
+through). Whether a function's docker exec reads container text is decided by its stdout alone. A command continued
+with a trailing backslash, and a capture whose $( ) spans several lines, are read as one line, numbered by its first.
 Text that is cut before it is filtered (`cut -c`, `head -c`, `head --bytes`, `${VAR:0:N}`, `${VAR::N}`, a `%.Ns` anywhere
 in printf's format, or a variable
 that holds a cut of container text) counts as not filtered: the cut can remove a line's credential word and keep the
@@ -27,7 +29,7 @@ def filtered(t):
     """t passes through a filter, and isn't cut before the filter reads it"""
     i = min([t.find(f) for f in FILTERS if f in t], default=-1)
     return i >= 0 and not CUT.search(t[:i])
-QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|(?<![0-9])[1&]?>\s*(?:/dev/null|"?\$T\b)')   # stdout sent away (>, 1>, &>); 2> alone leaves it printed
+QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|(?<![0-9])(?:&>\s*%s|1?>\s*%s\s+2>&1|1?>\s*%s\s+2>\s*%s)' % ((r'(?:/dev/null|"?\$T\b\S*)',) * 4))   # both streams sent away
 def subs(s):
     """(start, end, body) of every $( ) in s, innermost included; end is the index of its closing paren"""
     out, stack, i = [], [], 0

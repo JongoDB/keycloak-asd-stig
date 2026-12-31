@@ -54,7 +54,8 @@ cleanup() { docker rm -f "$N" "$N-db" "$N-mirror" >/dev/null 2>&1 || true; docke
 trap cleanup EXIT
 mkdir -p "$T/mirror" "$T/cards"
 docker run --rm --entrypoint bash "$IMG" -c 'mkdir -p /tmp/a /tmp/o && cp /opt/keycloak-cac/pki/anchors/*.pem /tmp/a/ &&
-  /opt/keycloak-cac/bin/cac-pki.sh narrow /tmp/a >/dev/null 2>&1 && /opt/keycloak-cac/bin/cac-pki.sh compile /tmp/a /tmp/o >/dev/null 2>&1 && cat /tmp/o/crl-names.txt' > "$T/names.txt"
+  /opt/keycloak-cac/bin/cac-pki.sh narrow /tmp/a >/dev/null 2>&1 && /opt/keycloak-cac/bin/cac-pki.sh compile /tmp/a /tmp/o >/dev/null 2>&1 && cat /tmp/o/crl-names.txt' > "$T/names.txt" 2> "$T/names.err" \
+  || { filter_log_lines < "$T/names.err"; echo "FAIL listing the CRLs the image will ask for"; exit 1; }
 if [ -n "$SRC" ]; then cp "$SRC"/*.crl "$T/mirror/"
 else
   # SKIP prints $n unfiltered: a CRL file name from $T/names.txt, which the image's cac-pki.sh compile wrote above from its

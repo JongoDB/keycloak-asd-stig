@@ -24,7 +24,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run,
   st "a long plain line is cut to N characters" "$(printf 'keycloak-cac: CRLs refreshed: 19 ok, 0 failed, 0 skipped\n' | filter_then_cut 40)" "keycloak-cac: CRLs refreshed: 19 ok, 0 f"
   # container text (logs, a docker run's output, or a captured exec) that these scripts let reach the job's output -
   # printed directly, substituted into printed text, or captured and printed later - is meant to go through the filter:
-  # lib/log-guard.py names each place that doesn't, within the forms it knows, in the test scripts (*.sh) only
+  # lib/log-guard.py names each place that doesn't, in the forms it lists, in the test scripts (*.sh) only
   D="$(cd "$(dirname "$0")/.." && pwd)"
   raw=$(python3 -I "$D/lib/log-guard.py" "$D")
   st "the guard, run over the test scripts (*.sh), names nothing" "$raw" ""
@@ -57,7 +57,7 @@ FIX
   G=$(mktemp -d); cat > "$G/fixture2.sh" <<'FIX'
 docker run --rm "$IMG" sh -c 'cat /f'
 x=$(docker run --rm "$IMG" ls); echo "x: $x"
-docker run --rm "$IMG" true >/dev/null
+docker run --rm "$IMG" true >/dev/null 2>&1
 docker run --rm "$IMG" cat /f | filter_log_lines
 docker run --rm "$IMG" \
   cat /f | filter_log_lines
@@ -76,7 +76,7 @@ T2=$(docker run --rm "$IMG" -c 'for f in x; do
   echo "$f"; done' | sort)
 echo "T2: $(printf '%s\n' "$T2" | filter_log_lines)"
 docker run -d --name x "$IMG"
-docker run --rm "$IMG" cat /f > "$T/f"
+docker run --rm "$IMG" cat /f > "$T/f" 2>&1
 if [ -z "$S" ]; then :; fi
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
