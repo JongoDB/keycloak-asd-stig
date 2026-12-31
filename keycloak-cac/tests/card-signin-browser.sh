@@ -6,6 +6,7 @@
 # playwright-requirements.txt, pinned by hash), as onboarding_lab.sh runs its tests.
 #   keycloak-cac/tests/card-signin-browser.sh <image> [screenshot dir] [screenshot name tag]
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container log lines name no credential
 IMG="${1:?image}"; SHOTS="${2:-}"; TAG="${3:-}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PW="${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright/python:v1.49.1-noble@sha256:42e251ec3238672c931be6c3565ff279690ae072c3e22058128d0412494f6866}"
 T="$(mktemp -d)"; NAME="kcc-card-signin-$$"; SECRET="$(openssl rand -hex 24)"
@@ -15,7 +16,7 @@ docker run -d --name "$NAME" -e CAC_LAB_MODE=true -e KC_DB=dev-file -e CAC_AUTH_
   -e KC_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 16)" -e CAC_AUTOMATION_SECRET="$SECRET" "$IMG" >/dev/null
 for i in $(seq 1 120); do
   docker exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 && break
-  docker inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { docker logs "$NAME" 2>&1 | tail -20; echo "FAIL container stopped"; exit 1; }
+  docker inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { docker logs "$NAME" 2>&1 | tail -20 | filter_log_lines; echo "FAIL container stopped"; exit 1; }
   sleep 5
 done
 # the present-card page (an invite naming a card; reached through an identity provider, not set up here): the same

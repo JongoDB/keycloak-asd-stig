@@ -9,6 +9,7 @@
 #   3. sign a valid card in and refuse a revoked one afterwards.
 #   keycloak-cac/tests/crl-startup-window.sh <image> [dir with the DoD CRLs]   (default: download them from crl.disa.mil)
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container log lines name no credential
 IMG="${1:?image}"; SRC="${2:-}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${CRL_WINDOW_PORT:-18473}"
 T="$(mktemp -d)"; N="kcc-crlwin-$$"; NET="$N-net"
 cleanup() { docker rm -f "$N" "$N-db" "$N-mirror" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; rm -rf "$T"; }
@@ -40,10 +41,10 @@ docker run -d --name "$N" --network "$NET" --user 1000:1000 --read-only --tmpfs 
   -e CAC_PUBLIC_URL="https://localhost:$PORT" -e KC_BOOTSTRAP_ADMIN_USERNAME=bootstrap \
   -e KC_BOOTSTRAP_ADMIN_PASSWORD=crl-window-bootstrap-pw "$IMG" >/dev/null
 wait_for() { for i in $(seq 1 120); do docker logs --since "$1" "$N" 2>&1 | grep -q "$2" && return 0; docker inspect -f '{{.State.Running}}' "$N" | grep -q true || return 1; sleep 3; done; return 1; }
-wait_for 2000-01-01T00:00:00Z "CRL list" || { docker logs "$N" 2>&1 | tail -20; echo "FAIL first start"; exit 1; }
+wait_for 2000-01-01T00:00:00Z "CRL list" || { docker logs "$N" 2>&1 | tail -20 | filter_log_lines; echo "FAIL first start"; exit 1; }
 # restart: the data tmpfs is wiped, the realm (in PostgreSQL) already lists every CRL
 T0=$(date -u +%FT%TZ); docker restart "$N" >/dev/null
-wait_for "$T0" "CRLs refreshed" || { docker logs --since "$T0" "$N" 2>&1 | tail -20; echo "FAIL no CRL refresh after restart"; exit 1; }
+wait_for "$T0" "CRLs refreshed" || { docker logs --since "$T0" "$N" 2>&1 | tail -20 | filter_log_lines; echo "FAIL no CRL refresh after restart"; exit 1; }
 T1=$(date -u +%FT%TZ); sleep 45
 L=/opt/keycloak/data/cac/lab
 for f in ca/root.crt users/doe.john.crt users/doe.john.key users/revoked.crt users/revoked.key; do docker exec "$N" cat "$L/$f" > "$T/cards/$(basename "$f")"; done

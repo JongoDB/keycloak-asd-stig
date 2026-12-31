@@ -8,6 +8,7 @@
 # Keycloak's own CRL step is switched off by this authenticator, so if IssuerCrlCheck were not called, 1-3 would fail.
 #   keycloak-cac/tests/crl-issuer-check.sh <image>
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container log lines name no credential
 IMG="${1:?image}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${CRL_TEST_PORT:-18462}"
 T="$(mktemp -d)"; NAME="kcc-crl-issuer-$$"
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$T"; }; trap cleanup EXIT
@@ -16,7 +17,7 @@ docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8443" -e CAC_LAB_MODE=true -e K
   -e KC_BOOTSTRAP_ADMIN_USERNAME=bootstrap -e KC_BOOTSTRAP_ADMIN_PASSWORD=crl-issuer-bootstrap-pw "$IMG" >/dev/null
 for i in $(seq 1 120); do
   docker exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 && break
-  docker inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { docker logs "$NAME" 2>&1 | tail -20; echo "FAIL container stopped"; exit 1; }
+  docker inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { docker logs "$NAME" 2>&1 | tail -20 | filter_log_lines; echo "FAIL container stopped"; exit 1; }
   sleep 5
 done
 L=/opt/keycloak/data/cac/lab

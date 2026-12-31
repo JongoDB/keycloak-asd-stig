@@ -4,6 +4,7 @@
 # that Keycloak can read every secret and the realm gets applied. Needs docker compose and sudo (to chown root:1000).
 #   keycloak-cac/tests/compose-path.sh <image>
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container log lines name no credential
 IMG="${1:?image}"; ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; PORT="${COMPOSE_TEST_PORT:-18444}"
 W="$(mktemp -d)"; chmod 755 "$W"; P="kcc-compose-test-$$"
 cleanup() { (cd "$W" && KEYCLOAK_CAC_IMAGE="$IMG" CAC_PORT=$PORT docker compose -p "$P" -f compose.yaml -f test.override.yaml down -v >/dev/null 2>&1) || true; sudo rm -rf "$W"; }
@@ -42,7 +43,7 @@ done
 fail=0
 [ "$(docker inspect -f '{{.Config.User}}' "$C")" = "1000:1000" ] && echo "PASS runs as 1000:1000" || { echo "FAIL user"; fail=1; }
 docker exec "$C" sh -c 'for f in /run/secrets/*; do [ -r "$f" ] || exit 1; done' && echo "PASS every root:1000 0440 secret is readable" || { echo "FAIL unreadable secret"; fail=1; }
-if [ "${st%% *}" = healthy ]; then echo "PASS healthy: realm applied, revocation data loaded"; else echo "FAIL not healthy ($st)"; docker logs "$C" 2>&1 | grep -E "^keycloak-cac|ERROR" | tail -5; fail=1; fi
+if [ "${st%% *}" = healthy ]; then echo "PASS healthy: realm applied, revocation data loaded"; else echo "FAIL not healthy ($st)"; docker logs "$C" 2>&1 | grep -E "^keycloak-cac|ERROR" | tail -5 | filter_log_lines; fail=1; fi
 code=$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:$PORT/realms/dod-cac/.well-known/openid-configuration" || true)
 [ "$code" = 200 ] && echo "PASS issuer serves over TLS" || { echo "FAIL issuer HTTP $code"; fail=1; }
 exit $fail
