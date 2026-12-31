@@ -71,23 +71,26 @@ def unfiltered_prints(path):
         only the new container's id when it succeeds; docker's own messages (a pull, a failure) still print;
       - a call named run or Popen, however it was imported, whose list command names docker and logs, given neither
         capture_output nor stdout=;
-      - print() or a raise whose argument holds, anywhere inside it, a process's .stdout/.stderr, a response's .text,
-        a .read(), or a followed variable, outside a filter_log_lines() or tail_filtered() call;
+      - a print() whose positional arguments, or a raise whose exception, hold anywhere inside them a process's
+        .stdout/.stderr, a response's .text, a .read(), or a followed variable, outside a filter_log_lines() or
+        tail_filtered() call;
       - a followed variable: one a plain `name = value` assigned from such text, from a followed variable, or from one
         of these sliced, combined with a binary operator (+, %, ...), put in an f-string, or with one of these methods
         called on it: strip, rstrip, lstrip, decode, replace, lower, upper, splitlines, split;
-      - a filter_log_lines() or tail_filtered() call whose argument holds a subscript (a cut before the filter);
-      - a .read() inside a print; a call given text= or universal_newlines= set to anything but False or None; and
+      - a filter_log_lines() or tail_filtered() call whose first argument holds a subscript (a cut before the filter);
+      - a .read() inside a print; a call given text= or universal_newlines= set to anything but a constant equal to
+        False (such as 0) or None; and
         a call named run, Popen, check_output or run_captured given encoding= or errors= (each turns a lone \\r into
         \\n before the filter sees it).
     Other forms aren't guaranteed to be followed or named; for example, these aren't: a function's result kept in a
     variable (o = json.loads(r.text)), other methods (rsplit, partition, ...), +=, unpacking, := outside a print, a
-    for loop's target, text stored in an attribute or a container, a function's arguments or return value,
-    sys.stdout.write, logging, warnings, assert, a response's .content, an aliased subprocess run that isn't a
-    docker logs, an aliased docker logs given stdout= alone, and capture_output=False or stderr=None written out
-    (each counts as given).
-    It also names some harmless forms, failing closed; for example: any expression in a print that holds such text
-    (print(len(r.stdout))), and an index inside a filter call's argument (filter_log_lines(d["log"])).
+    for loop's target, text stored in an attribute or a container, a function's arguments or return value, a print's
+    keyword arguments (end=, sep=), a raise's from cause, sys.stdout.write, logging, warnings, assert, a response's
+    .content, and, for capture, an aliased subprocess run that isn't a docker logs, an aliased docker logs given
+    stdout= alone, and capture_output=False or stderr=None written out (each counts as given).
+    It also names some harmless forms, failing closed; for example: any expression in a print's positional arguments
+    that holds such text (print(len(r.stdout))), and an index inside a filter call's first argument
+    (filter_log_lines(d["log"])).
     read_log() and run_captured() keep a line whole."""
     tree = ast.parse(open(path, encoding="utf-8").read())
     found = []
