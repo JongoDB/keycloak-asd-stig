@@ -20,6 +20,11 @@ def filter_log_lines(text):
                    for l in (text or "").splitlines(keepends=True))
 
 
+def tail_filtered(text, n):
+    """The last n characters of text, for printing: filtered as whole lines, then cut."""
+    return filter_log_lines(text[-n:])
+
+
 def unfiltered_prints(path):
     """Line numbers in run_e2e.py where a `docker logs` call isn't captured, or where print() is given a process's
     stdout/stderr or a file's contents without filter_log_lines() around them."""
@@ -49,6 +54,8 @@ def unfiltered_prints(path):
                 found.append(n.lineno)
         if name(n.func) == "print" and any(unwrapped(a) for a in n.args):
             found.append(n.lineno)
+        if name(n.func) == "filter_log_lines" and any(isinstance(x, ast.Subscript) for a in n.args for x in ast.walk(a)):
+            found.append(n.lineno)          # cut before it is filtered: a cut inside a line hides its credential word
     return sorted(set(found))
 
 
@@ -66,6 +73,13 @@ def self_test():
     st("key= is withheld", filter_log_lines("api key=x\n"), WITHHELD + "\n")
     st("\"keys\" without = is printed as it is", filter_log_lines("two keys here\n"), "two keys here\n")
     st("only the naming line of several is withheld", filter_log_lines("a\nsecret b\nc"), "a\n" + WITHHELD + "\nc")
+    seps = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+    st("a line is split on \\n only: \\r and the other separators keep it whole, so it's withheld whole",
+       [filter_log_lines("password:" + c + "VALUE\n") for c in seps], [WITHHELD + "\n"] * len(seps))
+    app = "x\nclient_secret=VALUE-0123456789\n" + "ok line\n"
+    cut = len(app) - app.index("ret=VALUE")      # a cut that lands inside "client_secret"
+    got = tail_filtered(app, cut)
+    st("a tail is filtered before it's cut, and a partial first line is dropped", (("VALUE" in got), got), (False, "ok line\n"))
     here = os.path.dirname(os.path.abspath(__file__))
     st("run_e2e.py prints container, tool and app output only through the filter",
        unfiltered_prints(os.path.join(here, "run_e2e.py")), [])
@@ -79,16 +93,18 @@ def self_test():
         'print(filter_log_lines(r.stdout + r.stderr))\n'
         'f = open("x")\n'
         'print("log: " + f.read()[-3000:])\n'                                                          # 7: unfiltered
-        'print("log: " + filter_log_lines(f.read()[-3000:]))\n'
+        'print("log: " + filter_log_lines(f.read())[-3000:])\n'                                       # filtered, then cut
         'print("== a heading", flush=True)\n'
+        'print(r.stderr)\n'                                                                           # 10: unfiltered
+        'print(filter_log_lines(f.read()[-3000:]))\n'                                                  # 11: cut first
     )
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
         t.write(fx)
     try:
-        st("the guard names an uncaptured docker logs and unfiltered prints, and nothing filtered", unfiltered_prints(t.name), [2, 4, 7])
+        st("the guard names an uncaptured docker logs and unfiltered prints, and nothing filtered", unfiltered_prints(t.name), [2, 4, 7, 10, 11])
     finally:
         os.unlink(t.name)
-    print(("FAIL self-test: %d of 9" % f) if f else "PASS self-test: 9/9")
+    print(("FAIL self-test: %d of 11" % f) if f else "PASS self-test: 11/11")
     return 1 if f else 0
 
 
