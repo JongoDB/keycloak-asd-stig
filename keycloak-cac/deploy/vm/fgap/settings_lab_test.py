@@ -238,6 +238,13 @@ st, hd, body = call(tm, "GET", "stig-accounts/settings/other")
 # unknown setting is that 403, never the route's 404
 check("[S2] an unknown setting: 403 from the admin-API profile (outside it), not the route's 404",
       st == 403 and isinstance(body, dict) and body.get("error") == "not allowed", (st, body))
+# a new account is never created into a /roles group: the settings group is one, whatever the caller manages. The 403
+# alone cannot tell this rule from "not a group the caller manages", so the launcher's [log] check reads the reason.
+UR = "lab.roles.%s" % TAG
+st, _, body = call(tm, "POST", "stig-accounts/users", {"username": UR, "email": "%s@lab.example.mil" % UR,
+                                                        "firstName": "Roles", "lastName": "Group", "group": G})
+check("[S2] create into the settings group (a /roles group): 403, and no such account",
+      st == 403 and not kc.api("GET", "/users?exact=true&username=%s" % UR), (st, body))
 evs = kc.api("GET", "/admin-events?max=200") or []
 ours = [e for e in evs if e.get("operationType") == "UPDATE" and "email-domains" in (e.get("resourcePath") or "")]
 rep_ = js(ours[0].get("representation") or "{}") if ours else {}

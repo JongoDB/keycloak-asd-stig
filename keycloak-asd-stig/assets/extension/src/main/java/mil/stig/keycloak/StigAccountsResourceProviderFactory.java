@@ -261,9 +261,14 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
 
         /** A group in the /roles tree (the IdP's own role groups), at any depth. */
         private static boolean inRolesTree(GroupModel g) {
+            return AccountsPolicy.inRolesTree(pathFromTop(g));
+        }
+
+        /** A group's names from the top of the tree down (["roles", "idp-admin"]). */
+        private static List<String> pathFromTop(GroupModel g) {
             java.util.LinkedList<String> path = new java.util.LinkedList<>();
             for (GroupModel x = g; x != null; x = x.getParent()) path.addFirst(x.getName());
-            return AccountsPolicy.inRolesTree(path);
+            return path;
         }
 
         private boolean profileNameValid(String value, String field) {
@@ -417,8 +422,10 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             int lifespan = AccountsPolicy.lifespan(lifespanB);
             if (lifespan < 0) return err(Response.Status.BAD_REQUEST, "lifespan must be 300..86400 seconds");
             GroupModel g = groupPath == null ? null : KeycloakModelUtils.findGroupByPath(session, realm, groupPath);
-            if (g == null || StigAdministrators.groupCarriesAdmin(realm, g) || !auth.groups().canManageMembership(g)) {
-                refused("create", "group " + groupPath + " is not one whose membership the caller manages");
+            String groupRefusal = AccountsPolicy.createGroupRefusal(g == null ? null : pathFromTop(g),
+                    g != null && StigAdministrators.groupCarriesAdmin(realm, g), g != null && auth.groups().canManageMembership(g));
+            if (groupRefusal != null) {
+                refused("create", "group " + groupPath + " is " + groupRefusal);
                 return err(Response.Status.FORBIDDEN, "not allowed");
             }
             // The rate slot is claimed HERE: after the caller's own mistakes (malformed input, domain, lifespan, a group it

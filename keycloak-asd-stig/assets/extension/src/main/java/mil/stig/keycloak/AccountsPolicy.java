@@ -387,6 +387,8 @@ final class AccountsPolicy {
      *  own role groups are granted through the tooling, never by creating an account into one (the same rule the
      *  other account routes apply to an existing account). */
     static String createGroupRefusal(java.util.List<String> pathFromTop, boolean carriesAdmin, boolean callerManages) {
+        // first, so the log says why even to a caller who could not manage the group anyway
+        if (inRolesTree(pathFromTop)) return "in the /roles tree: the IdP's role groups are granted through the tooling";
         if (pathFromTop == null || carriesAdmin || !callerManages) return "not one whose membership the caller manages";
         return null;
     }
