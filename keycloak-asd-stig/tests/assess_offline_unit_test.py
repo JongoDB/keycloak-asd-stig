@@ -188,6 +188,88 @@ rc, mu = assess("admin-export-without-users", variant(link=False), admin=nousers
 t("an admin-realm export without users (the admin console never exports them): master.no_bootstrap_admin never passes; assess says the users are not in the export",
   status(mu, "master.no_bootstrap_admin") != "pass" and rc != 0 and "users are not in the export" in last_err)
 
+# ---- idp.admin_mfa_trust: where the provider-MFA condition sits in the post-broker flow
+PB, EVERY, ADM, PREV = ("Post Broker", "Post Broker - MFA when the provider did not vouch",
+                        "Post Broker - administrators: a factor already enrolled", "Post Broker - administrators prove MFA")
+COND, ACOND, GATE, OTP = ("conditional-stig-idp-mfa-unproven", "conditional-stig-administrator",
+                          "stig-admin-second-factor-required", "auth-otp-form")
+TID = "00000000-0000-4000-8000-000000000001"
+
+
+def ex(auth, req, n, cfg=None):
+    x = {"authenticator": auth, "requirement": req, "priority": n, "authenticatorFlow": False}
+    if cfg:
+        x["authenticatorConfig"] = cfg
+    return x
+
+
+def sub(alias, req, n):
+    return {"flowAlias": alias, "requirement": req, "priority": n, "authenticatorFlow": True}
+
+
+def mfa_export(flows, amr="mfa"):
+    """variant(link=False), its provider's post-broker flow PB holding `flows` ({alias: [executions]})."""
+    e = variant(link=False)
+    e["identityProviders"][0]["postBrokerLoginFlowAlias"] = PB
+    for alias, xs in flows.items():
+        e["authenticationFlows"].append({"id": "pb-" + alias, "alias": alias, "providerId": "basic-flow",
+                                         "topLevel": alias == PB, "builtIn": False, "authenticationExecutions": xs})
+    e["authenticatorConfig"].append({"id": "cfg-mfa", "alias": "cfg-mfa", "config": {
+        "stig.idp-mfa.idp-alias": "idp-one", "stig.idp-mfa.trusted-tenants": TID,
+        "stig.idp-mfa.accept-amr": amr, "stig.idp-mfa.accept-acr": ""}})
+    return e
+
+
+def new_shape(outer="CONDITIONAL", cond="REQUIRED", adm="CONDITIONAL", acond="REQUIRED", gate="REQUIRED", otp="REQUIRED",
+              amr="mfa", drop=(), adm_after_otp=False, deeper=False):
+    every = [ex(COND, cond, 10, "cfg-mfa"), sub(ADM, adm, 40 if adm_after_otp else 20), ex(OTP, otp, 30)]
+    admins = [ex(ACOND, acond, 10), ex(GATE, gate, 20)]
+    every = [x for x in every if (x.get("authenticator") or x.get("flowAlias")) not in drop]
+    admins = [x for x in admins if x.get("authenticator") not in drop]
+    flows = {PB: [sub(EVERY, outer, 10), ex("idp-require-admin-attribute-match", "REQUIRED", 20)], EVERY: every, ADM: admins}
+    if deeper:      # the administrator condition and the refusal one level further down, not the nested sub-flow's own
+        flows[ADM] = [sub(ADM + " - inner", "CONDITIONAL", 10)]
+        flows[ADM + " - inner"] = admins
+    return mfa_export(flows, amr)
+
+
+def old_shape(drop=()):
+    xs = [ex(ACOND, "REQUIRED", 10), ex(COND, "REQUIRED", 20, "cfg-mfa"), ex(GATE, "REQUIRED", 30), ex(OTP, "REQUIRED", 40)]
+    return mfa_export({PB: [sub(PREV, "CONDITIONAL", 10), ex("idp-require-admin-attribute-match", "REQUIRED", 20)],
+                       PREV: [x for x in xs if x["authenticator"] not in drop]})
+
+
+def mfa_status(name, export):
+    rc, c = assess(name, export)
+    return rc, status(c, "idp.admin_mfa_trust"), (c.get("idp.admin_mfa_trust") or {}).get("evidence", "")
+
+
+rc, st, ev = mfa_status("mfa-new-shape", new_shape())
+t("the provider-MFA condition gating a sub-flow for every sign-in, an administrators' refusal nested in it, then the "
+  "OTP form: idp.admin_mfa_trust passes", rc == 0 and st == "pass" or print("      " + str((st, ev[:200]))))
+rc, st, ev = mfa_status("mfa-old-shape", old_shape())
+t("the administrators-only sub-flow (the condition after the administrator condition): idp.admin_mfa_trust passes",
+  rc == 0 and st == "pass" or print("      " + str((st, ev[:200]))))
+for i, (label, kw) in enumerate((("the nested administrators' sub-flow DISABLED", {"adm": "DISABLED"}),
+                  ("the nested sub-flow without the administrator condition", {"drop": (ACOND,)}),
+                  ("the nested sub-flow without the refusal", {"drop": (GATE,)}),
+                  ("no nested administrators' sub-flow", {"drop": (ADM,)}),
+                  ("the administrator condition DISABLED", {"acond": "DISABLED"}),
+                  ("the refusal DISABLED", {"gate": "DISABLED"}),
+                  ("the OTP form ALTERNATIVE", {"otp": "ALTERNATIVE"}),
+                  ("no OTP form", {"drop": (OTP,)}),
+                  ("the outer sub-flow DISABLED", {"outer": "DISABLED"}),
+                  ("the condition DISABLED", {"cond": "DISABLED"}),
+                  ("the condition accepting amr pwd", {"amr": "mfa##pwd"}),
+                  ("the nested sub-flow after the OTP form (the form could enrol an administrator first)", {"adm_after_otp": True}),
+                  ("the administrator condition and the refusal a level below the nested sub-flow", {"deeper": True}))):
+    rc, st, ev = mfa_status("mfa-weak-%d" % i, new_shape(**kw))
+    t("the new shape with %s: idp.admin_mfa_trust fails" % label, rc == 0 and st == "fail" or print("      " + str((st, ev[:200]))))
+
+rc, st, ev = mfa_status("mfa-old-no-refusal", old_shape(drop=(GATE,)))
+t("the administrators-only sub-flow without the refusal: idp.admin_mfa_trust fails",
+  rc == 0 and st == "fail" or print("      " + str((st, ev[:200]))))
+
 rc, none = assess("no-idp", variant(link=False, idp=False))
 t("assess finishes on an export with no identity provider", rc == 0 and bool(none))
 
