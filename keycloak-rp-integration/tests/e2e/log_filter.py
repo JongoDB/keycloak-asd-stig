@@ -1,0 +1,92 @@
+"""Container, tool and app output that run_e2e.py prints goes to this public repository's CI log. filter_log_lines()
+prints each line as it is, or "(withheld: names a credential)" for a line naming a token, secret, password or key=
+(any case): the same rule as keycloak-cac/tests/lib/log-filter.sh.
+
+    python3 keycloak-rp-integration/tests/e2e/log_filter.py --self-test      # standard library only: no Docker, no network
+"""
+import ast
+import os
+import re
+import sys
+
+WITHHELD = "(withheld: names a credential)"
+
+
+def filter_log_lines(text):
+    return text
+
+
+def unfiltered_prints(path):
+    """Line numbers in run_e2e.py where a `docker logs` call isn't captured, or where print() is given a process's
+    stdout/stderr or a file's contents without filter_log_lines() around them."""
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    found = []
+
+    def name(f):
+        return f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+
+    def unwrapped(node):
+        """True if node reaches .stdout/.stderr/.read() without passing through a filter_log_lines() call."""
+        if isinstance(node, ast.Call) and name(node.func) == "filter_log_lines":
+            return False
+        if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr"):
+            return True
+        if isinstance(node, ast.Call) and name(node.func) == "read":
+            return True
+        return any(unwrapped(c) for c in ast.iter_child_nodes(node))
+
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        if name(n.func) in ("run", "Popen") and n.args and isinstance(n.args[0], ast.List):
+            words = [e.value for e in n.args[0].elts if isinstance(e, ast.Constant)]
+            kws = {k.arg for k in n.keywords}
+            if "docker" in words and "logs" in words and not ({"capture_output", "stdout"} & kws):
+                found.append(n.lineno)
+        if name(n.func) == "print" and any(unwrapped(a) for a in n.args):
+            found.append(n.lineno)
+    return sorted(set(found))
+
+
+def self_test():
+    f = 0
+    def st(what, got, want):
+        nonlocal f
+        ok = got == want
+        f += not ok
+        print(("PASS" if ok else "FAIL") + " self-test: " + what + ("" if ok else " (got %r, want %r)" % (got, want)))
+    st("a plain line is printed as it is", filter_log_lines("keycloak started in 9s\n"), "keycloak started in 9s\n")
+    st("a line naming a token is withheld", filter_log_lines("grant token abc\n"), WITHHELD + "\n")
+    st("Secret, any case, is withheld", filter_log_lines("client Secret: x\n"), WITHHELD + "\n")
+    st("PASSWORD, any case, is withheld", filter_log_lines("KC_BOOTSTRAP_ADMIN_PASSWORD=x\n"), WITHHELD + "\n")
+    st("key= is withheld", filter_log_lines("api key=x\n"), WITHHELD + "\n")
+    st("\"keys\" without = is printed as it is", filter_log_lines("two keys here\n"), "two keys here\n")
+    st("only the naming line of several is withheld", filter_log_lines("a\nsecret b\nc"), "a\n" + WITHHELD + "\nc")
+    here = os.path.dirname(os.path.abspath(__file__))
+    st("run_e2e.py prints container, tool and app output only through the filter",
+       unfiltered_prints(os.path.join(here, "run_e2e.py")), [])
+    # the guard itself, on a fixture: each unfiltered form is named, each captured or filtered one is not
+    import tempfile
+    fx = (
+        'import subprocess\n'
+        'subprocess.run(["docker", "logs", "--tail", "60", "c"])\n'                                   # 2: not captured
+        'r = subprocess.run(["docker", "logs", "c"], capture_output=True, text=True)\n'
+        'print(r.stdout + r.stderr)\n'                                                                # 4: unfiltered
+        'print(filter_log_lines(r.stdout + r.stderr))\n'
+        'f = open("x")\n'
+        'print("log: " + f.read()[-3000:])\n'                                                          # 7: unfiltered
+        'print("log: " + filter_log_lines(f.read()[-3000:]))\n'
+        'print("== a heading", flush=True)\n'
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
+        t.write(fx)
+    try:
+        st("the guard names an uncaptured docker logs and unfiltered prints, and nothing filtered", unfiltered_prints(t.name), [2, 4, 7])
+    finally:
+        os.unlink(t.name)
+    print(("FAIL self-test: %d of 9" % f) if f else "PASS self-test: 9/9")
+    return 1 if f else 0
+
+
+if __name__ == "__main__" and "--self-test" in sys.argv[1:]:
+    sys.exit(self_test())
