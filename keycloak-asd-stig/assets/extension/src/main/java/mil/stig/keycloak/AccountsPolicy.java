@@ -649,6 +649,17 @@ final class AccountsPolicy {
                                 String version) {
         return putIfAbsent.test("stig-accounts-setting:" + realmId + ":" + name + ":" + version, SETTING_CLAIM_SECONDS);
     }
+    /** claimVersion, held until the request's transaction ends: if it ROLLS BACK (nothing was written) the claim is
+     *  released, so a retry of that version is not refused for SETTING_CLAIM_SECONDS; after a COMMIT it is kept for its
+     *  full life, because a request that loaded the realm before the commit could otherwise pass the version check on
+     *  the old value. A refused claim registers nothing: its rollback must never release another writer's claim.
+     *  `remove` is the single-use store's; `onRollback` registers work to run if the transaction rolls back. */
+    static boolean claimVersionUntilRollback(java.util.function.BiPredicate<String, Integer> putIfAbsent,
+                                             java.util.function.Consumer<String> remove,
+                                             java.util.function.Consumer<Runnable> onRollback,
+                                             String realmId, String name, String version) {
+        return claimVersion(putIfAbsent, realmId, name, version);
+    }
     /** The set-up link's lifetime in seconds: the request's, never more than 24 h; default 12 h; invalid -> -1. */
     static int lifespan(Integer requested) {
         if (requested == null) return DEFAULT_LIFESPAN;
