@@ -7,6 +7,7 @@ prints each line as it is, or "(withheld: names a credential)" for a line naming
 import ast
 import os
 import re
+import subprocess
 import sys
 
 WITHHELD = "(withheld: names a credential)"
@@ -32,6 +33,17 @@ def tail_filtered(text, n):
         i = t.find("\n")
         t = t[i + 1:] if i >= 0 else ""
     return t
+
+
+def read_log(path):
+    """A log file's text, for printing."""
+    with open(path) as f:
+        return f.read()
+
+
+def run_captured(cmd, **kw):
+    """subprocess.run with stdout and stderr captured as text, for printing."""
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
 def unfiltered_prints(path):
@@ -91,11 +103,27 @@ def self_test():
     st("a tail is filtered before it's cut, and a partial first line is dropped", (("VALUE" in got), got), (False, "ok line\n"))
     st("a whole line inside the tail that names a credential is withheld", tail_filtered("a\nsecret b\nok\n", 100),
        "a\n" + WITHHELD + "\nok\n")
+    import tempfile
+    with tempfile.NamedTemporaryFile("wb", suffix=".log", delete=False) as t:
+        t.write(b"start\npassword:\rVALUE\n")
+    try:
+        st("a log file line holding a lone \\r is withheld whole, read through read_log()", tail_filtered(read_log(t.name), 3000),
+           "start\n" + WITHHELD + "\n")
+    finally:
+        os.unlink(t.name)
+    w = [sys.executable, "-I", "-c", "import sys; sys.stdout.buffer.write(sys.argv[1].encode('latin-1'))"]
+    r = run_captured(w + ["password:\rVALUE\n"])
+    st("a captured line holding a lone \\r is withheld whole, captured through run_captured()", filter_log_lines(r.stdout + r.stderr),
+       WITHHELD + "\n")
+    try:
+        got = run_captured(w + ["\xff ok\n"]).stdout
+    except UnicodeDecodeError as e:
+        got = "UnicodeDecodeError"
+    st("captured bytes that aren't UTF-8 are replaced, not an error", got, "\ufffd ok\n")
     here = os.path.dirname(os.path.abspath(__file__))
     st("run_e2e.py prints container, tool and app output only through the filter",
        unfiltered_prints(os.path.join(here, "run_e2e.py")), [])
     # the guard itself, on a fixture: each unfiltered form is named, each captured or filtered one is not
-    import tempfile
     fx = (
         'import subprocess\n'
         'subprocess.run(["docker", "logs", "--tail", "60", "c"])\n'                                   # 2: not captured
@@ -108,14 +136,19 @@ def self_test():
         'print("== a heading", flush=True)\n'
         'print(r.stderr)\n'                                                                           # 10: unfiltered
         'print(filter_log_lines(f.read()[-3000:]))\n'                                                  # 11: cut first
+        'r = run_captured(["docker", "logs", "c"])\n'
+        'print(filter_log_lines(r.stdout + r.stderr))\n'
+        'print(tail_filtered(read_log("x")[-6000:], 3000))\n'                                         # 14: cut first
+        'print(tail_filtered(read_log("x"), 3000))\n'
+        'subprocess.run(["t"], capture_output=True, universal_newlines=True)\n'                       # 16: \\r -> \\n
     )
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
         t.write(fx)
     try:
-        st("the guard names an uncaptured docker logs and unfiltered prints, and nothing filtered", unfiltered_prints(t.name), [2, 4, 7, 10, 11])
+        st("the guard names an uncaptured docker logs, unfiltered prints, cut-first filters and newline-translating reads, and nothing else", unfiltered_prints(t.name), [2, 3, 4, 7, 8, 10, 11, 14, 16])
     finally:
         os.unlink(t.name)
-    print(("FAIL self-test: %d of 12" % f) if f else "PASS self-test: 12/12")
+    print(("FAIL self-test: %d of 15" % f) if f else "PASS self-test: 15/15")
     return 1 if f else 0
 
 
