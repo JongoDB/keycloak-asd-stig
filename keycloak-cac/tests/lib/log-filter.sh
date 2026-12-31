@@ -20,6 +20,12 @@ if [ "${1:-}" = "--self-test" ]; then
   D="$(cd "$(dirname "$0")/.." && pwd)"
   raw=$(cd "$D" && grep -nE 'docker logs.*\| *(tail|head) -[0-9]' ./*.sh | grep -vE '\$\(docker logs|=\$\(' | grep -v 'filter_log_lines' | cut -d: -f1,2 | tr '\n' ' ' || true)
   st "every raw docker logs printout in keycloak-cac/tests is filtered" "$raw" ""
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 7"; exit 1; }
-  echo "PASS self-test: 7/7"; exit 0
+  # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
+  # filter: running its self-test there would exit before that script's own checks
+  if [ -z "${LOG_FILTER_NESTED:-}" ]; then
+    out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
+    st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
+  fi
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 8"; exit 1; }
+  echo "PASS self-test: 8/8"; exit 0
 fi
