@@ -1,5 +1,6 @@
 """Names places in these test scripts (keycloak-cac/tests/*.sh) where container text reaches the job's output without
-filter_log_lines, in the forms it lists here; it reads no other file.
+filter_log_lines, in at least the forms listed here; other forms aren't guaranteed to be named, and some harmless ones
+are. It reads no other file.
 Container text is what `docker logs` / `$ENGINE logs` return, what `docker run` / `$ENGINE run` prints (except a run
 whose first option is -d, which prints only the new container's id), and what a captured `docker exec` / `$ENGINE exec`
 returns (directly, or through a function in the same script whose body runs one, such as a health sample). It reaches
@@ -9,10 +10,12 @@ output when it is
     or a count (grep -c, wc -l);
   - captured into a variable (or copied whole into another, X="$Y") whose value is later printed the same way.
 A log read or a run that is not captured is judged as printed directly; an exec that is not captured prints that
-command's own output, which these scripts redirect or which is empty, and is not judged. Output is quiet only when
-both streams go to /dev/null or to a file under $T: &> X, > X 2>&1 (in that order), or > X 2> Y. A redirect of one
-stream alone leaves the other printed (docker logs replays the container's stderr; an attached docker run passes it
-through). Whether a function's docker exec reads container text is decided by its stdout alone. A command continued
+command's own output, which these scripts redirect or which is empty, and is not judged. A redirect makes output
+quiet only when both streams go to /dev/null or to a file under $T: &> X, > X 2>&1 (in that order), or > X 2> Y. A
+redirect of one stream alone leaves the other printed (docker logs replays the container's stderr; an attached docker
+run passes it through). Not judged: a pipeline ending in a test or a count (| grep -q, | grep -c, | wc -l,
+| ready_before_refresh) counts as quiet whatever its stderr does; and the stderr of a run or log read whose stdout is
+piped or captured isn't judged. Whether a function's docker exec reads container text is decided by its stdout alone. A command continued
 with a trailing backslash, and a capture whose $( ) spans several lines, are read as one line, numbered by its first.
 Text that is cut before it is filtered counts as not filtered: the cut can remove a line's credential word and keep the
 value before it. filter_then_cut filters, then cuts. The cuts it lists: `cut` with -c as its first option; `head` with
