@@ -57,12 +57,14 @@ docker run --rm --entrypoint bash "$IMG" -c 'mkdir -p /tmp/a /tmp/o && cp /opt/k
   /opt/keycloak-cac/bin/cac-pki.sh narrow /tmp/a >/dev/null 2>&1 && /opt/keycloak-cac/bin/cac-pki.sh compile /tmp/a /tmp/o >/dev/null 2>&1 && cat /tmp/o/crl-names.txt' > "$T/names.txt"
 if [ -n "$SRC" ]; then cp "$SRC"/*.crl "$T/mirror/"
 else
+  # SKIP prints $n unfiltered: a CRL file name from $T/names.txt, which the image's cac-pki.sh compile wrote above from its
+  # own baked trust anchors (a name such as DODIDCA_70.crl, not log text)
   while read -r n; do curl -fsS --retry 2 -m 180 -o "$T/mirror/$n" "http://crl.disa.mil/crl/$n" || { echo "SKIP crl.disa.mil not reachable ($n); pass a CRL directory instead"; exit 0; }; done < "$T/names.txt"
 fi
 chmod -R a+rX "$T/mirror"; EXPECTED=$(wc -l < "$T/names.txt" | tr -d " ")
 docker network create "$NET" >/dev/null
 docker volume create "$VOL" >/dev/null
-docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'chown 1000:1000 /c && chmod 0750 /c'
+docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'chown 1000:1000 /c && chmod 0750 /c' 2>&1 | filter_log_lines
 docker run -d --name "$N-db" --network "$NET" -e POSTGRES_DB=keycloak -e POSTGRES_USER=keycloak -e POSTGRES_PASSWORD=crl-restart-db-password docker.io/library/postgres:17 >/dev/null
 mirror() { # start the slow mirror (${1:-2} s per file); ${2}: a CRL whose requests wait while the mirror holds .hold
   docker rm -f "$N-mirror" >/dev/null 2>&1 || true
@@ -169,7 +171,7 @@ if [ -z "$STALE" ]; then
   check "slow source: ... and that refresh still completes after ready (0 failed)" \
     "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | filter_log_lines | cut -c1-90)"
 else
-  echo "slow source: $(wc -w <<<"$STALE" | tr -d ' ') CRL(s) from the source past nextUpdate ($STALE): checking the stale branch (readiness waits for the first refresh, by design)"
+  echo "slow source: $(wc -w <<<"$STALE" | tr -d ' ') CRL(s) from the source past nextUpdate ($(printf '%s\n' "$STALE" | filter_log_lines)): checking the stale branch (readiness waits for the first refresh, by design)"
   named=$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | sed -n 's/.*past nextUpdate .*readiness waits for it): //p' | tail -1)
   check "slow source, stale CRL(s): NOT ready before the first refresh completed (readiness waits for it)" \
     "$([ -n "$READY_AT" ] && ! docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && [ "$R1" -gt "$R0" ] && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
@@ -198,7 +200,7 @@ check "back to CAC_APPLY=true: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 
 docker rm -f "$N-mirror" >/dev/null
 
 # 3. restart with an EMPTY cache and the source down: never healthy; source back -> healthy, all CRLs
-docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/*.crl'
+docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/*.crl' 2>&1 | filter_log_lines
 docker restart "$N" >/dev/null
 watch 20
 check "empty cache, source down: NOT healthy" "$([ -z "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "$LAST" | filter_then_cut 120)"
@@ -222,7 +224,7 @@ check "STIG-CRL-INCOMPLETE logged while CRLs were missing" "$(docker logs "$N" 2
 # so a delete it can still overwrite proves nothing. docker stop + start is the restart docker restart performs.
 docker stop "$N" >/dev/null
 rm -f "$T/mirror/DODIDCA_70.crl"
-docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl'; RM=$(date +%s)
+docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl' 2>&1 | filter_log_lines; RM=$(date +%s)
 # release the held pass. The container is stopped, so that pass died with it and the container can't write the cache; the wait
 # below ends at once (it would wait up to 60 s for the write if the container were still running)
 C0=$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true); rm -f "$T/mirror/.hold"
@@ -235,7 +237,7 @@ watch 300; S1=$(date +%s)
 check "one CRL unavailable: ready DEGRADED after the ${GRACE}s grace (not out of service)" \
   "$([ -n "$READY_AT" ] && [ $((S1 - S0)) -ge $((GRACE - 15)) ] && grep -q "ready DEGRADED: 1 of $EXPECTED CRLs not installed: DODIDCA_70.crl" <<<"$LAST" && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "$LAST" | filter_then_cut 110)"
 [ "${res[-1]}" = 1 ] || { # what that check saw: the cache file's time against the delete, and step 3's refresh and cache lines
-  echo "one CRL unavailable: deleted at $RM; DODIDCA_70.crl in the cache now: $(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'stat -c %Y /c/DODIDCA_70.crl 2>/dev/null || echo absent')"
+  echo "one CRL unavailable: deleted at $RM; DODIDCA_70.crl in the cache now: $(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'stat -c %Y /c/DODIDCA_70.crl 2>/dev/null || echo absent' 2>&1 | filter_log_lines)"
   docker logs --timestamps --since "$S3" "$N" 2>&1 | grep -E "CRLs refreshed:|CRL cache /crl-cache:" | filter_log_lines | cut -c1-160 || true; }
 n70=$(docker logs "$N" 2>&1 | grep STIG-CRL-INCOMPLETE | grep -c DODIDCA_70.crl || true)
 check "... and keeps naming it while it retries (STIG-CRL-INCOMPLETE ... DODIDCA_70.crl)" "$([ "${n70:-0}" -gt 0 ] && echo 1 || echo 0)" "$n70 lines"

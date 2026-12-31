@@ -20,6 +20,8 @@ else
   # the CRLs the image will ask for: the baked anchors, narrowed the way the entrypoint does it
   docker run --rm --entrypoint bash -v "$T/mirror:/out" "$IMG" -c 'mkdir -p /tmp/a /tmp/o && cp /opt/keycloak-cac/pki/anchors/*.pem /tmp/a/ &&
     /opt/keycloak-cac/bin/cac-pki.sh narrow /tmp/a >/dev/null 2>&1 && /opt/keycloak-cac/bin/cac-pki.sh compile /tmp/a /tmp/o >/dev/null 2>&1 && cat /tmp/o/crl-names.txt' > "$T/names.txt"
+  # SKIP prints $n unfiltered: a CRL file name from $T/names.txt, which the image's cac-pki.sh compile wrote above from its
+  # own baked trust anchors (a name such as DODIDCA_70.crl, not log text)
   while read -r n; do curl -fsS --retry 2 -m 180 -o "$T/mirror/$n" "http://crl.disa.mil/crl/$n" || { echo "SKIP crl.disa.mil not reachable ($n); pass a CRL directory instead"; exit 0; }; done < "$T/names.txt"
 fi
 chmod -R a+rX "$T/mirror"

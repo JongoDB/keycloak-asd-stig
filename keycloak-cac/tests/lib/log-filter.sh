@@ -51,8 +51,9 @@ bad "x: $(docker logs "$N" 2>&1 | filter_log_lines | cut -c1-90)"
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
   st "the guard names direct, substituted and captured printouts (logs and exec) and text cut before it's filtered, and nothing quiet or filtered" "$got" "./fixture.sh:1 ./fixture.sh:2 ./fixture.sh:4 ./fixture.sh:11 ./fixture.sh:12 ./fixture.sh:13 ./fixture.sh:15 ./fixture.sh:17"
-  # ... and the forms it doesn't know yet: docker run (captured, printed directly, continued over lines, or captured
-  # over several lines), and the cuts ${VAR::N}, head -c, printf %.Ns, and a cut kept in a variable and filtered later
+  # ... and docker run (captured, printed directly, continued over lines, or captured over several lines), and the cuts
+  # ${VAR::N}, head -c, printf %.Ns, and a cut kept in a variable and filtered later; quiet: a capture over several lines
+  # printed through the filter, a detached run (-d: only an id), a run sent to a file under $T, a value only tested
   G=$(mktemp -d); cat > "$G/fixture2.sh" <<'FIX'
 docker run --rm "$IMG" sh -c 'cat /f'
 x=$(docker run --rm "$IMG" ls); echo "x: $x"
@@ -71,6 +72,12 @@ bad "b: $(docker logs "$N" 2>&1 | head -c 90 | filter_log_lines)"
 bad "c: $(printf '%.90s\n' "$s" | filter_log_lines)"
 c=${s:0:90}; bad "d: $(printf '%s\n' "$c" | filter_log_lines)"
 bad "e: $(printf '%s\n' "$s" | filter_log_lines)"
+T2=$(docker run --rm "$IMG" -c 'for f in x; do
+  echo "$f"; done' | sort)
+echo "T2: $(printf '%s\n' "$T2" | filter_log_lines)"
+docker run -d --name x "$IMG"
+docker run --rm "$IMG" cat /f > "$T/f"
+if [ -z "$S" ]; then :; fi
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
   st "the guard names docker run printouts (captured, direct, continued, captured over lines) and the other cuts, and nothing filtered or quiet" "$got" "./fixture2.sh:1 ./fixture2.sh:2 ./fixture2.sh:7 ./fixture2.sh:11 ./fixture2.sh:13 ./fixture2.sh:14 ./fixture2.sh:15 ./fixture2.sh:16"

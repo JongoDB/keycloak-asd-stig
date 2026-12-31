@@ -44,4 +44,5 @@ if [ -n "$SHOTS" ]; then mkdir -p "$SHOTS"; chmod 0777 "$SHOTS"; MS=(-v "$(cd "$
 docker run --rm --network "container:$NAME" -e AUTOMATION_SECRET="$SECRET" -v "$ROOT/keycloak-cac/tests:/tests:ro" \
   -v "$ROOT/keycloak-asd-stig/scripts:/kas:ro" -v "$T:/t:ro" "${MS[@]}" "$PW" \
   sh -c 'pip install -q --break-system-packages --require-hashes -r /tests/playwright-requirements.txt >/dev/null &&
-         exec python3 -I /tests/card_signin_browser.py --cacert /t/root.crt --certs /t --skill-scripts /kas "$@"' sh "${SA[@]}"
+         exec python3 -I /tests/card_signin_browser.py --cacert /t/root.crt --certs /t --skill-scripts /kas "$@"' sh "${SA[@]}" \
+  2>&1 | filter_log_lines

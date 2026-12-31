@@ -18,7 +18,7 @@ port it holds the mock PKI's doe.john card (Playwright's client_certificates).
   [hang]     the card port accepts and never answers: no blocked message (a hang looks exactly like an open picker),
              the "still waiting" note after 10 s, "Use another sign-in method" still works.
 """
-import argparse, json, os, socket, ssl, sys, threading, time, urllib.parse, http.client
+import argparse, json, os, re, socket, ssl, sys, threading, time, urllib.parse, http.client
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--cacert", required=True); ap.add_argument("--certs", required=True); ap.add_argument("--skill-scripts", required=True)
@@ -79,7 +79,9 @@ st, t = raw("POST", "/admin/realms/%s/identity-provider/instances" % REALM, json
                "clientSecret": "lab-entra-secret-not-used-0123456789", "clientAuthMethod": "client_secret_post",
                "defaultScope": "openid profile email", "syncMode": "IMPORT"}}).encode(),
     {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"})
-check("setup: an identity provider \"%s\" (alias entra)" % IDP_LABEL, st in (201, 409), "HTTP %s %s" % (st, t[:120]))
+# the response is filtered, then cut: a cut first could drop a line's credential word and keep the value before it
+safe = "\n".join("(withheld: names a credential)" if re.search(r"(?i)token|secret|password|key=", l) else l for l in t.split("\n"))
+check("setup: an identity provider \"%s\" (alias entra)" % IDP_LABEL, st in (201, 409), "HTTP %s %s" % (st, safe[:120]))
 
 fl = E.Flow(argparse.Namespace(url=BASE, realm=REALM, client="account-console", redirect=ACCT, admin_url=None, client_secret=None, cacert=a.cacert))
 
@@ -271,7 +273,7 @@ with sync_playwright() as pw:
           not blocked and waiting, "blocked=%s waiting=%s" % (blocked, waiting))
     page.click("#kc-card-other")
     page.wait_for_load_state()
-    check("[hang] ... and \"Use another sign-in method\" still leads on (the password form)",
+    check("[hang] ... and \"Use another sign-in method\" still leads on (the sign-in form)",
           page.query_selector("#kc-form-login") is not None or page.query_selector('input[name="password"]') is not None, page.url[:80])
     ctx.close()
     br.close()
