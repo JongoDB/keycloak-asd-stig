@@ -116,6 +116,12 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
   idp-admin.py user-delete <username>
   idp-admin.py user-create-pw <username> <email> <first> <last> <client>:<role> --temp-password-file F [--temporary]
         a password+MFA user (temporary password: change at first sign-in, then TOTP enrolment)
+
+One command at a time: on the IdP host every command except cert-check, check-clients and inheritance-statement takes
+the idp-admin.py lock (/srv/idp/state/idp-admin.lock) and holds it until it ends; a command that finds it held waits up
+to 480 s (guard) or 300 s (any other), then the guard reports STIG-ADMIN-GUARD-SKIPPED and exits 1 and any other command
+is refused, unchanged. IDP_ADMIN_LOCK_WAIT=<seconds> sets the wait. add-client --host takes no local lock; the run on
+--host takes it there.
 """
 import argparse, http.client, importlib.machinery, importlib.util, json, os, re, socket, ssl, subprocess, sys, time, urllib.parse
 
@@ -303,6 +309,73 @@ KC_CONTAINER = os.environ.get("IDP_KC_CONTAINER", "idp-keycloak-1")
 SECRETS = "/srv/idp/secrets"
 STATE = "/srv/idp/state/admin-state.json"     # root-only: pending promotions, factor resets
 ALLOWLIST = "/srv/idp/state/admins.json"      # root-only: the VETTED administrators (written only by grant/promote/revoke)
+# One idp-admin.py command at a time (the timer's guard included): a guard reads the allowlist, then the live holders,
+# and a grant landing between the two reads would be judged unvetted; two writers of the allowlist would lose an update.
+LOCK = os.environ.get("IDP_ADMIN_LOCK") or os.path.join(os.path.dirname(STATE), "idp-admin.lock")
+LOCK_WAIT_GUARD = 480        # seconds: under the guard timer's 10-minute interval (a guard run takes about a minute)
+LOCK_WAIT_OPERATOR = 300
+READ_ONLY_COMMANDS = {"cmd_cert_check", "cmd_check_clients", "cmd_inheritance_statement"}   # no write of any kind
+HOST_COMMANDS = {"cmd_add_client", "cmd_check_clients"}     # --host: run on the IdP host over ssh, which takes the lock there
+
+class LockBusy(Exception):
+    pass
+
+def acquire_admin_lock(path=None, wait_s=None):
+    """Hold the one idp-admin.py lock until the returned file is closed (or this process exits: the kernel releases a
+    flock with its holder, so a crashed or killed run leaves no lock behind). LockBusy if another process still holds it
+    after wait_s seconds."""
+    import fcntl
+    path = path or LOCK
+    f = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+")
+    deadline = time.monotonic() + (LOCK_WAIT_OPERATOR if wait_s is None else wait_s)
+    said = False
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                f.close()
+                raise LockBusy(path)
+            if not said:
+                print("waiting for another idp-admin.py command to finish (up to %ds)" % (LOCK_WAIT_OPERATOR if wait_s is None else wait_s), file=sys.stderr)
+                said = True
+            time.sleep(0.2)
+
+def run_command(a):
+    """Run a command under the lock (read-only commands without it). A guard that can't get the lock says so and fails,
+    so the timer's alert fires; it never runs unlocked. An operator command that can't get it is refused, unchanged."""
+    name = getattr(a.fn, "__name__", "")
+    if name in READ_ONLY_COMMANDS:
+        return a.fn(a)
+    if name in HOST_COMMANDS and getattr(a, "host", None):
+        return a.fn(a)                  # the IdP host's own run takes the lock there
+    if not CFG:
+        return a.fn(a)                  # off the IdP host (no config): KC() stops it with its own message
+    guard_run = name == "cmd_guard"
+    raw = os.environ.get("IDP_ADMIN_LOCK_WAIT")
+    try:
+        wait = float(raw) if raw else (LOCK_WAIT_GUARD if guard_run else LOCK_WAIT_OPERATOR)
+    except ValueError:
+        sys.exit("REFUSED: IDP_ADMIN_LOCK_WAIT=%r is not a number of seconds; nothing was changed" % raw)
+    try:
+        # a fresh host has no state directory until the first write: create it the way _write_json does
+        os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
+        held = acquire_admin_lock(LOCK, wait)
+    except OSError as ex:
+        sys.exit("REFUSED: cannot open the idp-admin.py lock %s (%s): run it as root on the IdP host; nothing was changed"
+                 % (LOCK, ex.strerror or ex))
+    except LockBusy:
+        if guard_run:
+            print("STIG-ADMIN-GUARD-SKIPPED another idp-admin.py command held the lock for %ds: nothing was checked this run; "
+                  "the next timer run tries again" % wait, file=sys.stderr)
+            sys.exit(1)
+        sys.exit("REFUSED: another idp-admin.py command is running (it held the lock for %ds); nothing was changed: "
+                 "retry when it has finished" % wait)
+    try:
+        return a.fn(a)
+    finally:
+        held.close()
 
 def enter_keycloak_netns():
     """Join the Keycloak container's network namespace (this process only; root). Idempotent."""
@@ -6132,4 +6205,4 @@ def parse_cli(argv):
     return a
 
 if __name__ == "__main__":
-    a = parse_cli(sys.argv[1:]); a.fn(a)
+    a = parse_cli(sys.argv[1:]); run_command(a)
