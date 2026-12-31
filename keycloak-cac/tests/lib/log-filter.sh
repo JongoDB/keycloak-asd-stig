@@ -7,7 +7,7 @@
 filter_log_lines() { awk '{ if (tolower($0) ~ /token|secret|password|key=/) print "(withheld: names a credential)"; else print }'; }
 # filter_then_cut N (stdin -> stdout): the first N characters of the filtered text, for a short printout. Cutting first
 # could cut off a line's credential word and print the value before it.
-filter_then_cut() { local t; t=$(cat); printf '%s\n' "${t:0:$1}" | filter_log_lines; }
+filter_then_cut() { local t; t=$(filter_log_lines); printf '%s\n' "${t:0:$1}"; }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run, not sourced
   f=0; W="(withheld: names a credential)"
