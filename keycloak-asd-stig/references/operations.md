@@ -577,12 +577,15 @@ where the CAC is offered). It is a challenge, not a failure: a policy refusal af
 sign-in is not a wrong credential and never counts toward brute-force lockout. (In the password flow the refusal still
 looks like a wrong password, so it never confirms that the password was right.)
 
-### An identity provider's own MFA as an administrator's second factor (optional, off by default)
+### An identity provider's own MFA as the second factor (optional, off by default)
 
-A post-broker sub-flow may let a trusted tenant's MFA stand for an administrator's enrolled second factor. The
-condition `conditional-stig-idp-mfa-unproven` sits after `conditional-stig-administrator` in the CONDITIONAL
-"administrators prove MFA" sub-flow, before `stig-admin-second-factor-required` and `auth-otp-form`; when it does NOT
-match, the whole sub-flow is skipped for that sign-in. It reads the **validated ID token of that sign-in** from the
+A post-broker sub-flow may let a trusted tenant's MFA stand for the enrolled second factor. The condition
+`conditional-stig-idp-mfa-unproven` gates a CONDITIONAL sub-flow that every sign-in through the provider reaches.
+Inside it, a nested sub-flow refuses an administrator (`conditional-stig-administrator`) who has no enrolled factor
+(`stig-admin-second-factor-required`), and then `auth-otp-form` asks for the OTP, or asks anyone else with none to
+enroll one. When the condition does NOT match, the whole sub-flow is skipped for that sign-in. An earlier placement,
+still accepted, puts the condition after `conditional-stig-administrator` in an administrators-only sub-flow, before
+`stig-admin-second-factor-required` and `auth-otp-form`. It reads the **validated ID token of that sign-in** from the
 brokered context (never a user attribute, which an earlier sign-in, an administrator or a mapper could have written)
 and accepts only when every one of these holds:
 
@@ -593,9 +596,10 @@ and accepts only when every one of these holds:
   optional `acr` / `acrs` allow-list matches (`stig.idp-mfa.accept-acr`, default empty: acr never counts).
 
 Anything else - no or a malformed configuration, another provider or tenant, a guest, a missing or malformed claim,
-no token, an error - matches, and the administrator needs the enrolled second factor (or is refused) exactly as
-before. Every decision is one audit line, `STIG-ADMIN-SECOND-FACTOR-IDP-MFA accepted|refused realm=... user=... idp=...
-reason=... amr=[method names]`, and event details `stig_idp_mfa`, `stig_idp_mfa_reason`, `stig_idp_mfa_amr` on the
+no token, an error - matches, and the sign-in meets the second factor: an administrator needs the enrolled one (or is
+refused), and anyone else enters an OTP or enrolls one. Every decision is one audit line,
+`STIG-ADMIN-SECOND-FACTOR-IDP-MFA accepted|refused realm=... user=... idp=... reason=... amr=[method names]`,
+and event details `stig_idp_mfa`, `stig_idp_mfa_reason`, `stig_idp_mfa_amr` on the
 sign-in's LOGIN / LOGIN_ERROR event; the evidence is kept in the authentication session's notes (`stig.idp-mfa*`),
 never on the user. `kcstig.py verify` reports the placement and configuration as `idp.admin_mfa_trust` (V-222523).
 
