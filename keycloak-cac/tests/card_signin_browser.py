@@ -18,7 +18,7 @@ port it holds the mock PKI's doe.john card (Playwright's client_certificates).
   [hang]     the card port accepts and never answers: no blocked message (a hang looks exactly like an open picker),
              the "still waiting" note after 10 s, "Use another sign-in method" still works.
 """
-import argparse, json, os, socket, ssl, sys, threading, time, urllib.parse, http.client
+import argparse, json, os, re, socket, ssl, sys, threading, time, urllib.parse, http.client
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--cacert", required=True); ap.add_argument("--certs", required=True); ap.add_argument("--skill-scripts", required=True)
@@ -33,6 +33,11 @@ CARD_LABEL, IDP_LABEL = "Sign in with CAC/PIV", "Microsoft Entra ID (Example Org
 CTX = ssl.create_default_context(cafile=a.cacert)
 res = []
 def check(n, ok, d=""): res.append(bool(ok)); print("%s  %-100s %s" % ("PASS" if ok else "FAIL", n, d), flush=True)
+def cut_filtered(text, n):
+    """text for a printout: each line naming a credential withheld, then cut to n characters. Cut first, a line's
+    credential word could go and the value before it stay (a sign-in URL can carry a code)."""
+    return "\n".join("(withheld: names a credential)" if re.search(r"(?i)token|secret|password|key=", l) else l
+                     for l in str(text).split("\n"))[:n]
 
 # ---- the card port: on / refuse / hang
 MODE = {"m": "on"}; HUNG = []
@@ -79,7 +84,7 @@ st, t = raw("POST", "/admin/realms/%s/identity-provider/instances" % REALM, json
                "clientSecret": "lab-entra-secret-not-used-0123456789", "clientAuthMethod": "client_secret_post",
                "defaultScope": "openid profile email", "syncMode": "IMPORT"}}).encode(),
     {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"})
-check("setup: an identity provider \"%s\" (alias entra)" % IDP_LABEL, st in (201, 409), "HTTP %s %s" % (st, t[:120]))
+check("setup: an identity provider \"%s\" (alias entra)" % IDP_LABEL, st in (201, 409), "HTTP %s %s" % (st, cut_filtered(t, 120)))
 
 fl = E.Flow(argparse.Namespace(url=BASE, realm=REALM, client="account-console", redirect=ACCT, admin_url=None, client_secret=None, cacert=a.cacert))
 
@@ -116,7 +121,7 @@ def signed_in(page, timeout=40000):
         page.wait_for_timeout(250)
     if not page.url.startswith(ACCT):
         try:
-            print("      (not signed in: url=%s ids=%s)" % (page.url[:90], page.eval_on_selector_all(
+            print("      (not signed in: url=%s ids=%s)" % (cut_filtered(page.url, 90), page.eval_on_selector_all(
                 "form[id], input[id], div[id]", "es => es.map(e => e.id).slice(0, 12)")))
         except Exception:
             pass
@@ -178,7 +183,7 @@ with sync_playwright() as pw:
         intro = page.inner_text("#stig-card-intro")
         check("[layout %d] the introduction: US English, the organization's account and another method, no provider named" % w,
               intro.endswith("Or sign in with your organization's account, or use another method.") and "organisation" not in intro
-              and "Microsoft" not in intro and "Entra" not in intro, repr(intro[-90:]))
+              and "Microsoft" not in intro and "Entra" not in intro, repr(cut_filtered(intro, None)[-90:]))
         sw = page.evaluate("document.documentElement.scrollWidth")
         check("[layout %d] no horizontal scroll" % w, sw <= w, "scrollWidth %s" % sw)
         check("[layout %d] no blocked message on load" % w, not page.is_visible("#stig-card-blocked"))
@@ -191,7 +196,7 @@ with sync_playwright() as pw:
     blocked, _ = watch_blocked(page, 1.5)
     ok = signed_in(page)
     check("[card] \"%s\" with the card port answering: signed in, no blocked message" % CARD_LABEL, ok and not blocked,
-          "url=%s blocked=%s" % (page.url[:80], blocked))
+          "url=%s blocked=%s" % (cut_filtered(page.url, 80), blocked))
     ctx.close()
 
     # [slowpick] the probe held 14 s (a person in the certificate picker and PIN prompt)
@@ -205,14 +210,14 @@ with sync_playwright() as pw:
         try:
             r.continue_()
         except Exception as e:                                   # the page aborted the probe itself
-            print("      (the held probe could not continue: %s)" % str(e)[:80])
+            print("      (the held probe could not continue: %s)" % cut_filtered(e, 80))
     if not blocked:
         b2, _ = watch_blocked(page, 1.0); blocked = blocked or b2
     ok = signed_in(page)
     check("[slowpick] a 14 s certificate pick: the blocked message is never shown", not blocked and held, "held=%d" % len(held))
     check("[slowpick] ... a \"still waiting\" note is, after 10 s, pointing at the other methods below", waiting
           and NOTE["text"].endswith("or use another sign-in method below."), repr(NOTE["text"]))
-    check("[slowpick] ... and the sign-in completes", ok, page.url[:80])
+    check("[slowpick] ... and the sign-in completes", ok, cut_filtered(page.url, 80))
     ctx.close()
 
     # [idp-race] the provider button pressed while the probe is in flight: the probe, released afterwards, never submits
@@ -271,8 +276,8 @@ with sync_playwright() as pw:
           not blocked and waiting, "blocked=%s waiting=%s" % (blocked, waiting))
     page.click("#kc-card-other")
     page.wait_for_load_state()
-    check("[hang] ... and \"Use another sign-in method\" still leads on (the password form)",
-          page.query_selector("#kc-form-login") is not None or page.query_selector('input[name="password"]') is not None, page.url[:80])
+    check("[hang] ... and \"Use another sign-in method\" still leads on (the sign-in form)",
+          page.query_selector("#kc-form-login") is not None or page.query_selector('input[name="password"]') is not None, cut_filtered(page.url, 80))
     ctx.close()
     br.close()
 

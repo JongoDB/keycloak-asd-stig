@@ -22,12 +22,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run,
   st "a value before its credential word, the word past the cut, isn't printed" "$(printf '%s\n' "$v" | filter_then_cut 40)" "$W"
   st "only the naming line of several is withheld, then the text is cut" "$(printf 'ok\n%s\n' "$v" | filter_then_cut 40)" "$(printf 'ok\n%s' "$W")"
   st "a long plain line is cut to N characters" "$(printf 'keycloak-cac: CRLs refreshed: 19 ok, 0 failed, 0 skipped\n' | filter_then_cut 40)" "keycloak-cac: CRLs refreshed: 19 ok, 0 f"
-  # every place these tests let container text (logs, or a captured exec) reach the job's output - printed directly,
-  # substituted into printed text, or captured and printed later - goes through the filter: lib/log-guard.py names each
-  # one that does not
+  # container text (logs, a docker run's output, or a captured exec) that these scripts let reach the job's output -
+  # printed directly, substituted into printed text, or captured and printed later - is meant to go through the filter:
+  # lib/log-guard.py names each place that doesn't, in the forms it lists, in the test scripts (*.sh) only
   D="$(cd "$(dirname "$0")/.." && pwd)"
   raw=$(python3 -I "$D/lib/log-guard.py" "$D")
-  st "every printout of container text in keycloak-cac/tests is filtered" "$raw" ""
+  st "the guard, run over the test scripts (*.sh), names nothing" "$raw" ""
   # the guard itself, on a fixture: each way log text reaches the output is named, each quiet use is not
   G=$(mktemp -d); cat > "$G/fixture.sh" <<'FIX'
 docker logs "$N" 2>&1 | tail -20
@@ -51,12 +51,71 @@ bad "x: $(docker logs "$N" 2>&1 | filter_log_lines | cut -c1-90)"
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
   st "the guard names direct, substituted and captured printouts (logs and exec) and text cut before it's filtered, and nothing quiet or filtered" "$got" "./fixture.sh:1 ./fixture.sh:2 ./fixture.sh:4 ./fixture.sh:11 ./fixture.sh:12 ./fixture.sh:13 ./fixture.sh:15 ./fixture.sh:17"
+  # ... and docker run (captured, printed directly, continued over lines, or captured over several lines), and the cuts
+  # ${VAR::N}, head -c, printf %.Ns, and a cut kept in a variable and filtered later; quiet: a capture over several lines
+  # printed through the filter, a detached run (-d: only an id), a run sent to a file under $T, a value only tested
+  G=$(mktemp -d); cat > "$G/fixture2.sh" <<'FIX'
+docker run --rm "$IMG" sh -c 'cat /f'
+x=$(docker run --rm "$IMG" ls); echo "x: $x"
+docker run --rm "$IMG" true >/dev/null 2>&1
+docker run --rm "$IMG" cat /f | filter_log_lines
+docker run --rm "$IMG" \
+  cat /f | filter_log_lines
+docker run --rm "$IMG" \
+  cat /f
+S=$(docker run --rm "$IMG" -c 'for f in x; do
+  echo "$f"; done' | sort)
+echo "S: $S"
+s=$(docker logs "$N" 2>&1)
+bad "a: $(printf '%s\n' "${s::90}" | filter_log_lines)"
+bad "b: $(docker logs "$N" 2>&1 | head -c 90 | filter_log_lines)"
+bad "c: $(printf '%.90s\n' "$s" | filter_log_lines)"
+c=${s:0:90}; bad "d: $(printf '%s\n' "$c" | filter_log_lines)"
+bad "e: $(printf '%s\n' "$s" | filter_log_lines)"
+T2=$(docker run --rm "$IMG" -c 'for f in x; do
+  echo "$f"; done' | sort)
+echo "T2: $(printf '%s\n' "$T2" | filter_log_lines)"
+docker run -d --name x "$IMG"
+docker run --rm "$IMG" cat /f > "$T/f" 2>&1
+if [ -z "$S" ]; then :; fi
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names docker run printouts (captured, direct, continued, captured over lines) and the other cuts, and nothing filtered or quiet" "$got" "./fixture2.sh:1 ./fixture2.sh:2 ./fixture2.sh:7 ./fixture2.sh:11 ./fixture2.sh:13 ./fixture2.sh:14 ./fixture2.sh:15 ./fixture2.sh:16"
+  # ... the other spellings of a cut (head -c90, head --bytes=N, %.Ns anywhere in printf's format), and a redirect of
+  # stderr only, which leaves stdout printed; quiet: stdout and stderr both sent away, or stdout to a file under $T
+  G=$(mktemp -d); cat > "$G/fixture3.sh" <<'FIX'
+s=$(docker logs "$N" 2>&1)
+bad "a: $(printf '%s\n' "$s" | head -c90 | filter_log_lines)"
+bad "b: $(printf '%s\n' "$s" | head --bytes=90 | filter_log_lines)"
+bad "c: $(printf '%s %.90s\n' x "$s" | filter_log_lines)"
+bad "d: $(printf '%-5.90s\n' "$s" | filter_log_lines)"
+docker logs "$N" 2>/dev/null
+docker logs "$N" 2> "$T/err"
+docker logs "$N" >/dev/null 2>&1
+docker logs "$N" &>/dev/null
+docker logs "$N" > "$T/log" 2>&1
+smp2() { docker exec "$N" health 2>/dev/null; }
+s2=$(smp2); echo "s2: $s2"
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names the other cut spellings and a stderr-only redirect (a function's exec included), and not stdout sent away" "$got" "./fixture3.sh:2 ./fixture3.sh:3 ./fixture3.sh:4 ./fixture3.sh:5 ./fixture3.sh:6 ./fixture3.sh:7 ./fixture3.sh:12"
+  # ... and a redirect of stdout alone, which leaves the container's stderr printed (docker logs replays it, and an
+  # attached docker run passes it through)
+  G=$(mktemp -d); cat > "$G/fixture4.sh" <<'FIX'
+docker logs "$N" >/dev/null
+docker logs "$N" 1>/dev/null
+docker logs "$N" > "$T/l"
+docker logs "$N" 2>&1 >/dev/null
+docker run --rm "$IMG" cmd 1>/dev/null
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names a stdout-only redirect of docker logs and docker run" "$got" "./fixture4.sh:1 ./fixture4.sh:2 ./fixture4.sh:3 ./fixture4.sh:4 ./fixture4.sh:5"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
     out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
     st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
   fi
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 12"; exit 1; }
-  echo "PASS self-test: 12/12"; exit 0
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 15"; exit 1; }
+  echo "PASS self-test: 15/15"; exit 0
 fi

@@ -1,26 +1,38 @@
-"""Every place in these test scripts where container text can reach the job's output goes through filter_log_lines.
-Container text is what `docker logs` / `$ENGINE logs` return, and what a captured `docker exec` / `$ENGINE exec` returns
-(directly, or through a function in the same script whose body runs one, such as a health sample). It reaches output
-when it is
+"""Names places in these test scripts (keycloak-cac/tests/*.sh) where container text reaches the job's output without
+filter_log_lines, in at least the forms listed here; other forms aren't guaranteed to be named, and some harmless ones
+are. It reads no other file.
+Container text is what `docker logs` / `$ENGINE logs` return, what `docker run` / `$ENGINE run` prints (except a run
+whose first option is -d, which prints only the new container's id), and what a captured `docker exec` / `$ENGINE exec`
+returns (directly, or through a function in the same script whose body runs one, such as a health sample). It reaches
+output when it is
   - printed directly: a pipeline that is not inside a $( ) and does not end in a test or a count;
   - substituted into printed text: inside a $( ) that is not a here-string feeding a test, a boolean (… echo 1 || echo 0)
     or a count (grep -c, wc -l);
   - captured into a variable (or copied whole into another, X="$Y") whose value is later printed the same way.
-A log read that is not captured is judged as printed directly; an exec that is not captured prints that command's own
-output, which these scripts redirect or which is empty, and is not judged.
-Text that is cut before it is filtered (`cut -c`, `${VAR:0:N}`) counts as not filtered: the cut can remove a line's
-credential word and keep the value before it. filter_then_cut filters, then cuts.
+A log read or a run that is not captured is judged as printed directly; an exec that is not captured prints that
+command's own output, which these scripts redirect or which is empty, and is not judged. A redirect makes output
+quiet only when both streams go to /dev/null or to a file under $T: &> X, > X 2>&1 (in that order), or > X 2> Y. A
+redirect of one stream alone leaves the other printed (docker logs replays the container's stderr; an attached docker
+run passes it through). Not judged: a pipeline ending in a test or a count (| grep -q, | grep -c, | wc -l,
+| ready_before_refresh) counts as quiet whatever its stderr does; and the stderr of a run or log read whose stdout is
+piped or captured isn't judged. Whether a function's docker exec reads container text is decided by its stdout alone. A command continued
+with a trailing backslash, and a capture whose $( ) spans several lines, are read as one line, numbered by its first.
+Text that is cut before it is filtered counts as not filtered: the cut can remove a line's credential word and keep the
+value before it. filter_then_cut filters, then cuts. The cuts it lists: `cut` with -c as its first option; `head` with
+-c (-c 90 or -c90) or --bytes as its first option; `${VAR:0:N}` and `${VAR::N}`; a `%.Ns` (flags and width allowed) in a
+format given straight after `printf`; and a variable that holds a cut of container text.
 Prints file:line for each one that does not pass through filter_log_lines (or filter_then_cut)."""
 import re, sys, glob, os
 LOGS = re.compile(r'(?:\bdocker|\$ENGINE)\s+logs\b')
 EXEC = re.compile(r'(?:\bdocker|\$ENGINE)\s+exec\b')
+RUN = re.compile(r'(?:\bdocker|\$ENGINE)\s+run\b(?!\s+-d\b)')
 FILTERS = ("filter_log_lines", "filter_then_cut")
-CUT = re.compile(r'\bcut\s+-c|\$\{[A-Za-z_][A-Za-z0-9_]*:[0-9]')
+CUT = re.compile(r'\bcut\s+-c|\bhead\s+(?:-c|--bytes)|\$\{[A-Za-z_][A-Za-z0-9_]*::?[0-9]|\bprintf\s+(?:"[^"]*|\'[^\']*)%[-+ #0]*[0-9]*\.[0-9]+s')
 def filtered(t):
     """t passes through a filter, and isn't cut before the filter reads it"""
     i = min([t.find(f) for f in FILTERS if f in t], default=-1)
     return i >= 0 and not CUT.search(t[:i])
-QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|>\s*/dev/null')
+QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|(?<![0-9])(?:&>\s*%s|1?>\s*%s\s+2>&1|1?>\s*%s\s+2>\s*%s)' % ((r'(?:/dev/null|"?\$T\b\S*)',) * 4))   # both streams sent away
 def subs(s):
     """(start, end, body) of every $( ) in s, innermost included; end is the index of its closing paren"""
     out, stack, i = [], [], 0
@@ -32,6 +44,27 @@ def subs(s):
             st = stack.pop()
             if st >= 0: out.append((st, i, s[st + 2:i]))
         i += 1
+    return out
+def open_subs(s):
+    """True if s leaves a $( ) open"""
+    depth = []
+    i = 0
+    while i < len(s):
+        if s.startswith('$(', i): depth.append(1); i += 2; continue
+        if s[i] == '(': depth.append(0)
+        elif s[i] == ')' and depth: depth.pop()
+        i += 1
+    return any(depth)
+def logical_lines(lines, src):
+    """(first line number, text): a line continued with a trailing backslash, or one with container text that leaves a
+    $( ) or a single-quoted string open, is joined with the lines after it (at most 30)"""
+    out, n = [], 0
+    while n < len(lines):
+        first, text, k = n + 1, lines[n], 0
+        while n + 1 < len(lines) and k < 30 and (text.rstrip().endswith('\\') or (src.search(text) and (open_subs(text) or text.count("'") % 2))):
+            text = (text.rstrip()[:-1] if text.rstrip().endswith('\\') else text) + ' ' + lines[n + 1].strip()
+            n += 1; k += 1
+        out.append((first, text)); n += 1
     return out
 def quiet_sub(s, st, en, body):
     b = body.rstrip()
@@ -48,15 +81,15 @@ def source_functions(lines):
     for line in lines:
         m = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{', line)
         if m: cur = m.group(1)
-        if cur and (LOGS.search(line) or (EXEC.search(line) and not re.search(r'>\s*"?\$T|>\s*/dev/null', line))): found.add(cur)
+        if cur and (LOGS.search(line) or (EXEC.search(line) and not re.search(r'(?<![0-9])[1&]?>\s*(?:/dev/null|"?\$T\b)', line))): found.add(cur)   # stdout sent away
         if cur and re.match(r'\s*\}', line) or (m and line.rstrip().endswith('}')): cur = None
     return found
 def check_file(path):
-    bad, raw = [], set()
+    bad, raw, cut = [], set(), set()
     lines = open(path, encoding="utf-8").read().split("\n")
     fns = source_functions(lines)
-    SRC = re.compile(LOGS.pattern + '|' + EXEC.pattern + ('|\\$\\((?:%s)\\)' % '|'.join(sorted(fns)) if fns else ''))
-    for n, line in enumerate(lines, 1):
+    SRC = re.compile(LOGS.pattern + '|' + RUN.pattern + '|' + EXEC.pattern + ('|\\$\\((?:%s)\\)' % '|'.join(sorted(fns)) if fns else ''))
+    for n, line in logical_lines(lines, SRC):
         s = line.split(' #')[0] if not line.lstrip().startswith('#') else ''
         if not s.strip(): continue
         sl = subs(s)
@@ -67,12 +100,14 @@ def check_file(path):
             else: raw.discard(m.group(1))                                                   # reassigned from something else
         for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)="?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?(?=[;\s]|$)', s):   # X="$Y": a whole copy
             if m.group(2) in raw: raw.add(m.group(1))
+        for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)="?\$\{([A-Za-z_][A-Za-z0-9_]*)::?[0-9]', s):   # X=${Y:0:N}: a cut copy
+            if m.group(2) in raw: raw.add(m.group(1)); cut.add(m.group(1))
         for m in SRC.finditer(s):
             enc = enclosing(sl, m.start())
-            if not LOGS.match(s, m.start()) and not enc: continue                        # an exec not captured: not judged
+            if not (LOGS.match(s, m.start()) or RUN.match(s, m.start())) and not enc: continue   # an exec not captured: not judged
             if s.startswith('$(', m.start()): enc = enclosing(sl, m.start() + 1)          # $(fn): judged by where it sits
             if not enc:
-                rest = re.split(r'&&|\|\||;|\}', s[m.start():])[0]
+                rest = re.split(r'&&|\|\||;|\}', re.sub(r"'[^']*'|\$\{[^}]*\}", "w", s[m.start():]))[0]   # a quoted script, ${VAR}: one word
                 if not QUIET.search(rest) and not filtered(rest): bad.append(n)
                 continue
             inner = enc[0]
@@ -86,10 +121,11 @@ def check_file(path):
                 pre = s[:m.start()]
                 if pre.endswith('<<<"'): continue
                 if re.search(r'\b[A-Za-z_][A-Za-z0-9_]*="?$', pre) or re.search(r'\bcase\s+"?$', pre): continue   # copied or matched, not printed
+                if re.search(r'\[\[?\s+(?:!\s+)?(?:-[a-zA-Z]\s+)?"?$', pre): continue          # tested ([ -z "$v" ]), not printed
                 if re.match(r'\$\{?%s[^"]*"\s*\|\s*grep\s+-[a-zA-Z]*q' % v, s[m.start():]) : continue   # echo "$v" | grep -q
                 enc = enclosing(sl, m.start())
                 if any(quiet_sub(s, a, e, b) for a, e, b in enc): continue
-                if any(filtered(b) for a, e, b in enc): continue
+                if v not in cut and any(filtered(b) for a, e, b in enc): continue     # a cut copy is cut, filtered or not
                 bad.append(n)
     return sorted(set(bad))
 if __name__ == "__main__":

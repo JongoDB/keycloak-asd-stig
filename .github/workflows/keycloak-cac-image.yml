@@ -103,6 +103,9 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.variant.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.variant.name }}
       - name: Trust anchors baked into the image
+        # prints the image's own anchor list (/opt/keycloak-cac/pki/anchors.txt, from cac-pki.sh bundle: each
+        # certificate's name, SHA-256 fingerprint and expiry),
+        # unfiltered; the log guard (keycloak-cac/tests/lib/log-guard.py) scans the test scripts, not this workflow
         run: docker run --rm --entrypoint cat "keycloak-cac:ci${{ matrix.variant.suffix }}" /opt/keycloak-cac/pki/anchors.txt
       - name: Compose path (single-file secrets root:1000 0440, user 1000:1000, read-only root)
         if: matrix.variant.name == 'standard'
