@@ -80,6 +80,8 @@ def self_test():
     cut = len(app) - app.index("ret=VALUE")      # a cut that lands inside "client_secret"
     got = tail_filtered(app, cut)
     st("a tail is filtered before it's cut, and a partial first line is dropped", (("VALUE" in got), got), (False, "ok line\n"))
+    st("a whole line inside the tail that names a credential is withheld", tail_filtered("a\nsecret b\nok\n", 100),
+       "a\n" + WITHHELD + "\nok\n")
     here = os.path.dirname(os.path.abspath(__file__))
     st("run_e2e.py prints container, tool and app output only through the filter",
        unfiltered_prints(os.path.join(here, "run_e2e.py")), [])
@@ -104,7 +106,7 @@ def self_test():
         st("the guard names an uncaptured docker logs and unfiltered prints, and nothing filtered", unfiltered_prints(t.name), [2, 4, 7, 10, 11])
     finally:
         os.unlink(t.name)
-    print(("FAIL self-test: %d of 11" % f) if f else "PASS self-test: 11/11")
+    print(("FAIL self-test: %d of 12" % f) if f else "PASS self-test: 12/12")
     return 1 if f else 0
 
 
