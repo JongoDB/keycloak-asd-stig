@@ -94,7 +94,13 @@ try:
 finally:
     p.kill(); p.wait()
 
-# 7. the read-only list names only commands that make no write of any kind
+# 7. off the IdP host (no state directory), a command stops with the tool's own message, not a traceback
+env = dict(os.environ, IDP_ADMIN_LOCK=os.path.join(D, "no-such-dir", "idp-admin.lock"))
+r = subprocess.run([sys.executable, "-I", TOOL, "grant", "someone", "idp-admin"], capture_output=True, text=True, env=env, timeout=60)
+t("with no state directory, a command stops with 'run this ON the IdP host', not a traceback",
+  (r.returncode != 0, "run this ON the IdP host" in r.stderr, "Traceback" in r.stderr), (True, True, False))
+
+# 8. the read-only list names only commands that make no write of any kind
 tree = ast.parse(open(TOOL).read())
 fns = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
 WRITES = {"_write_json", "save_state", "allowlist_put", "allowlist_drop", "publish_allowlist", "guard", "put_user", "demote"}

@@ -314,13 +314,50 @@ class LockBusy(Exception):
     pass
 
 def acquire_admin_lock(path=None, wait_s=None):
-    """Hold the one idp-admin.py lock until this process exits; LockBusy if another process still holds it after wait_s."""
-    return None
+    """Hold the one idp-admin.py lock until the returned file is closed (or this process exits: the kernel releases a
+    flock with its holder, so a crashed or killed run leaves no lock behind). LockBusy if another process still holds it
+    after wait_s seconds."""
+    import fcntl
+    path = path or LOCK
+    f = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+")
+    deadline = time.monotonic() + (LOCK_WAIT_OPERATOR if wait_s is None else wait_s)
+    said = False
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                f.close()
+                raise LockBusy(path)
+            if not said:
+                print("waiting for another idp-admin.py command to finish (up to %ds)" % (LOCK_WAIT_OPERATOR if wait_s is None else wait_s), file=sys.stderr)
+                said = True
+            time.sleep(0.2)
 
 def run_command(a):
     """Run a command under the lock (read-only commands without it). A guard that can't get the lock says so and fails,
     so the timer's alert fires; it never runs unlocked. An operator command that can't get it is refused, unchanged."""
-    a.fn(a)
+    name = getattr(a.fn, "__name__", "")
+    if name in READ_ONLY_COMMANDS:
+        return a.fn(a)
+    guard_run = name == "cmd_guard"
+    wait = float(os.environ.get("IDP_ADMIN_LOCK_WAIT") or (LOCK_WAIT_GUARD if guard_run else LOCK_WAIT_OPERATOR))
+    if not os.path.isdir(os.path.dirname(LOCK)):
+        sys.exit("no %s: run this ON the IdP host (that directory holds the idp-admin.py lock)" % os.path.dirname(LOCK))
+    try:
+        held = acquire_admin_lock(LOCK, wait)
+    except LockBusy:
+        if guard_run:
+            print("STIG-ADMIN-GUARD-SKIPPED another idp-admin.py command held the lock for %ds: nothing was checked this run; "
+                  "the next timer run tries again" % wait, file=sys.stderr)
+            sys.exit(1)
+        sys.exit("REFUSED: another idp-admin.py command is running (it held the lock for %ds); nothing was changed: "
+                 "retry when it has finished" % wait)
+    try:
+        return a.fn(a)
+    finally:
+        held.close()
 
 def enter_keycloak_netns():
     """Join the Keycloak container's network namespace (this process only; root). Idempotent."""
