@@ -127,7 +127,7 @@ PY
 
 # 1. first start, empty cache
 watch 300
-check "first start: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "${LAST:0:120}"
+check "first start: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:120}" | filter_log_lines)"
 check "first start: never ready while a CRL was missing ($EXPECTED expected)" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
 held=$(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'ls /c/*.crl 2>/dev/null | wc -l' | tr -d ' ')
 check "first start: the cache holds every expected CRL" "$([ "${held:-0}" -eq "$EXPECTED" ] && echo 1 || echo 0)" "$held of $EXPECTED"
@@ -137,7 +137,7 @@ docker rm -f "$N-mirror" >/dev/null
 # counted over the whole log, not with --since: Docker Desktop's VM clock can lag the host's
 M0=$(docker logs "$N" 2>&1 | grep -c STIG-CRL-MISSING || true); docker restart "$N" >/dev/null
 watch 300
-check "restart, source down: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "${LAST:0:120}"
+check "restart, source down: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:120}" | filter_log_lines)"
 check "restart, source down: every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
 L=$(docker logs "$N" 2>&1)
 check "restart: the cache was installed before Keycloak started (0 missing)" "$(grep -qF ": 0 of $EXPECTED expected still missing after installing the cache" <<<"$L" && echo 1 || echo 0)"
@@ -157,26 +157,26 @@ STALE=$(docker run --rm -v "$T/mirror:/m:ro" --entrypoint bash "$IMG" -c 'for f 
     nu=$( (openssl crl -inform DER -in "$f" -noout -nextupdate || openssl crl -in "$f" -noout -nextupdate) 2>/dev/null | sed -n "s/^nextUpdate=//p")
     e=""; [ -z "$nu" ] || e=$(date -d "$nu" +%s 2>/dev/null || true); printf "%s\t%s\n" "${f##*/}" "$e"; done' | stale_crls "$S0")
 watch 300; S1=$(date +%s); R1=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true)
-check "slow source: healthy, every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "after $((S1 - S0))s: ${LAST:0:100}"
+check "slow source: healthy, every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "${LAST:0:100}" | filter_log_lines)"
 if [ -z "$STALE" ]; then
   echo "slow source: every CRL from the source is current: checking the shortcut (ready before the first refresh)"
   check "slow source: ready BEFORE the first refresh completed (it does not gate readiness)" \
     "$([ -n "$READY_AT" ] && docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
   for i in $(seq 1 150); do R2=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true); [ "$R2" -gt "$R1" ] && break; sleep 2; done
   check "slow source: ... and that refresh still completes after ready (0 failed)" \
-    "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | cut -c1-90)"
+    "$([ "$R2" -gt "$R1" ] && grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" | tail -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep "CRLs refreshed:" | tail -1 | cut -c1-90 | filter_log_lines)"
 else
   echo "slow source: $(wc -w <<<"$STALE" | tr -d ' ') CRL(s) from the source past nextUpdate ($STALE): checking the stale branch (readiness waits for the first refresh, by design)"
   named=$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | sed -n 's/.*past nextUpdate .*readiness waits for it): //p' | tail -1)
   check "slow source, stale CRL(s): NOT ready before the first refresh completed (readiness waits for it)" \
     "$([ -n "$READY_AT" ] && ! docker logs --since "$S0" "$N" 2>&1 | ready_before_refresh && [ "$R1" -gt "$R0" ] && echo 1 || echo 0)" "refreshes logged before/at ready: $R0/$R1"
   check "slow source, stale CRL(s): the container names exactly those as past nextUpdate" \
-    "$([ "$(tr ' ' '\n' <<<"$named" | grep . | sort | tr '\n' ' ')" = "$(tr ' ' '\n' <<<"$STALE" | sort | tr '\n' ' ')" ] && echo 1 || echo 0)" "named: ${named:0:90}"
+    "$([ "$(tr ' ' '\n' <<<"$named" | grep . | sort | tr '\n' ' ')" = "$(tr ' ' '\n' <<<"$STALE" | sort | tr '\n' ' ')" ] && echo 1 || echo 0)" "named: $(printf '%s\n' "${named:0:90}" | filter_log_lines)"
   check "slow source, stale CRL(s): the first refresh completed (0 failed)" \
-    "$(grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))")" | head -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | grep "CRLs refreshed:" | head -1 | cut -c1-90)"
+    "$(grep "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))")" | head -1 | grep -q " 0 failed" && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | tail -n +"$((B + 1))" | grep "CRLs refreshed:" | head -1 | cut -c1-90 | filter_log_lines)"
 fi
 s=$(sample)
-check "slow source: still ready, every CRL installed, after the refresh" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "${s:0:100}"
+check "slow source: still ready, every CRL installed, after the refresh" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "$(printf '%s\n' "${s:0:100}" | filter_log_lines)"
 # if any 2b check failed, show what the restarted container said about its CRLs (its lines after the restart, by line
 # count rather than --since, as above), so the reason is in the log and not only the verdict
 for r in "${res[@]:$K}"; do [ "$r" = 1 ] || { echo "slow source: the container's CRL lines after the restart:"
@@ -186,23 +186,23 @@ for r in "${res[@]:$K}"; do [ "$r" = 1 ] || { echo "slow source: the container's
 docker rm -f "$N" >/dev/null; run_kc -e CAC_APPLY=false; S0=$(date +%s)
 watch 20   # ~60 s: the shortcut made the normal container ready in ~25 s; the refresh takes ~150 s
 check "CAC_APPLY=false: no shortcut - not ready while the first refresh runs" \
-  "$([ -z "$READY_AT" ] && ! grep -qF "ready without waiting for the first refresh" <<<"$(docker logs "$N" 2>&1)" && echo 1 || echo 0)" "${LAST:0:100}"
+  "$([ -z "$READY_AT" ] && ! grep -qF "ready without waiting for the first refresh" <<<"$(docker logs "$N" 2>&1)" && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:100}" | filter_log_lines)"
 watch 300; S1=$(date +%s)
 check "CAC_APPLY=false: ready once the first refresh completed" \
-  "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && grep -q "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" && echo 1 || echo 0)" "after $((S1 - S0))s: ${LAST:0:90}"
+  "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && grep -q "CRLs refreshed:" <<<"$(docker logs "$N" 2>&1)" && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "${LAST:0:90}" | filter_log_lines)"
 docker rm -f "$N" >/dev/null; run_kc; watch 300   # back to the normal container (CAC_APPLY=true) for what follows
-check "back to CAC_APPLY=true: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "${LAST:0:100}"
+check "back to CAC_APPLY=true: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:100}" | filter_log_lines)"
 docker rm -f "$N-mirror" >/dev/null
 
 # 3. restart with an EMPTY cache and the source down: never healthy; source back -> healthy, all CRLs
 docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/*.crl'
 docker restart "$N" >/dev/null
 watch 20
-check "empty cache, source down: NOT healthy" "$([ -z "$READY_AT" ] && echo 1 || echo 0)" "${LAST:0:120}"
+check "empty cache, source down: NOT healthy" "$([ -z "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:120}" | filter_log_lines)"
 check "empty cache, source down: health names the missing CRLs" "$(grep -q "CRLs not installed" <<<"$LAST" && echo 1 || echo 0)"
 mirror
 watch 300
-check "source back: healthy after the retry" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "${LAST:0:120}"
+check "source back: healthy after the retry" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:120}" | filter_log_lines)"
 check "source back: every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
 check "STIG-CRL-INCOMPLETE logged while CRLs were missing" "$(docker logs "$N" 2>&1 | grep -c STIG-CRL-INCOMPLETE | grep -qv '^0$' && echo 1 || echo 0)"
 
@@ -211,10 +211,10 @@ rm -f "$T/mirror/DODIDCA_70.crl"
 docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl'
 docker restart "$N" >/dev/null; S0=$(date +%s); early=""
 for i in $(seq 1 40); do s=$(sample); case "$s" in "1 "*DODIDCA_70.crl*) early="$s"; break;; esac; sleep 2; done
-check "one CRL unavailable: not ready within the grace, naming it" "$([ -n "$early" ] && echo 1 || echo 0)" "${early:0:120}"
+check "one CRL unavailable: not ready within the grace, naming it" "$([ -n "$early" ] && echo 1 || echo 0)" "$(printf '%s\n' "${early:0:120}" | filter_log_lines)"
 watch 300; S1=$(date +%s)
 check "one CRL unavailable: ready DEGRADED after the ${GRACE}s grace (not out of service)" \
-  "$([ -n "$READY_AT" ] && [ $((S1 - S0)) -ge $((GRACE - 15)) ] && grep -q "ready DEGRADED: 1 of $EXPECTED CRLs not installed: DODIDCA_70.crl" <<<"$LAST" && echo 1 || echo 0)" "after $((S1 - S0))s: ${LAST:0:110}"
+  "$([ -n "$READY_AT" ] && [ $((S1 - S0)) -ge $((GRACE - 15)) ] && grep -q "ready DEGRADED: 1 of $EXPECTED CRLs not installed: DODIDCA_70.crl" <<<"$LAST" && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "${LAST:0:110}" | filter_log_lines)"
 n70=$(docker logs "$N" 2>&1 | grep STIG-CRL-INCOMPLETE | grep -c DODIDCA_70.crl || true)
 check "... and keeps naming it while it retries (STIG-CRL-INCOMPLETE ... DODIDCA_70.crl)" "$([ "${n70:-0}" -gt 0 ] && echo 1 || echo 0)" "$n70 lines"
 cards=$(try_cards)
@@ -224,7 +224,7 @@ docker exec "$N" sh -c 'rm -f /opt/keycloak/data/cac/crl/test-id-ca.crl'; sleep 
 cards=$(try_cards)
 check "ready DEGRADED: a card whose issuer's CRL is missing is refused (fail closed)" "$([ "${cards%% *}" = 0 ] && echo 1 || echo 0)"
 s=$(sample)
-check "... while the container still reports ready" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "${s:0:100}"
+check "... while the container still reports ready" "$([ "${s%% *}" = 0 ] && echo 1 || echo 0)" "$(printf '%s\n' "${s:0:100}" | filter_log_lines)"
 
 for r in "${res[@]}"; do [ "$r" = 1 ] || { docker logs "$N" 2>&1 | grep -E "^keycloak-cac|^cac-pki|ERROR" | tail -15 | filter_log_lines; exit 1; }; done
 echo "all ${#res[@]} checks passed"

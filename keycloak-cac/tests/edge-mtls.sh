@@ -7,6 +7,7 @@
 # Lab mode (mock PKI, dev-file database): no secrets, nothing published beyond 127.0.0.1.
 #   keycloak-cac/tests/edge-mtls.sh [image]     (builds keycloak-cac:edge-test from the repo root when no image is given)
 set -euo pipefail
+. "$(dirname "$0")/lib/log-filter.sh"        # filter_log_lines: printed container text names no credential
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; IMG="${1:-}"; PORT="${EDGE_TEST_PORT:-18443}"
 ENGINE="${ENGINE:-docker}"
 if [ -z "$IMG" ]; then IMG=keycloak-cac:edge-test; $ENGINE build -q -f "$ROOT/keycloak-cac/Containerfile" --build-arg X509_LOOKUP=nginx -t "$IMG" "$ROOT" >/dev/null; fi
@@ -25,16 +26,16 @@ $ENGINE run -d --name "$NAME" "${LAB[@]}" "$IMG" >/dev/null
 for i in $(seq 1 24); do $ENGINE inspect -f '{{.State.Running}}' "$NAME" | grep -q false && break; sleep 5; done
 out=$($ENGINE logs "$NAME" 2>&1); running=$($ENGINE inspect -f '{{.State.Running}}' "$NAME"); $ENGINE rm -f "$NAME" >/dev/null
 [ "$running" = false ] && echo "$out" | grep -q "CAC_EDGE_PROXY_CA_FILE" && pass "refuses to start without the proxy CA" \
-  || bad "started without CAC_EDGE_PROXY_CA_FILE: $(echo "$out" | tail -2)"
+  || bad "started without CAC_EDGE_PROXY_CA_FILE: $(echo "$out" | tail -2 | filter_log_lines)"
 
 $ENGINE run -d --name "$NAME" -p "127.0.0.1:$PORT:8443" -v "$T:/pki:ro" -e CAC_EDGE_PROXY_CA_FILE=/pki/proxy-ca.crt "${LAB[@]}" "$IMG" >/dev/null
 for i in $(seq 1 120); do
   $ENGINE exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 && break
-  $ENGINE inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { $ENGINE logs "$NAME" 2>&1 | tail -20; bad "container stopped"; exit 1; }
+  $ENGINE inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { $ENGINE logs "$NAME" 2>&1 | tail -20 | filter_log_lines; bad "container stopped"; exit 1; }
   sleep 5
 done
 $ENGINE exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 \
-  && pass "ready with the realm applied (in-container admin calls use the loopback certificate)" || bad "never became ready: $($ENGINE logs "$NAME" 2>&1 | grep keycloak-cac | tail -3)"
+  && pass "ready with the realm applied (in-container admin calls use the loopback certificate)" || bad "never became ready: $($ENGINE logs "$NAME" 2>&1 | grep keycloak-cac | tail -3 | filter_log_lines)"
 U="https://127.0.0.1:$PORT/realms/master/.well-known/openid-configuration"
 # A refusal must be the TLS layer saying no: curl 35 (handshake alert) or 56 (alert while receiving, TLS 1.3 sends the
 # certificate_required alert after the handshake), never an HTTP status or a connection failure.
@@ -49,7 +50,7 @@ $ENGINE rm -f "$NAME" >/dev/null
 $ENGINE run -d --name "$NAME" -p "127.0.0.1:$PORT:8443" -v "$T:/pki:ro" -e CAC_EDGE_PROXY_CERT_FILE=/pki/proxy.crt "${LAB[@]}" "$IMG" >/dev/null
 for i in $(seq 1 120); do
   $ENGINE exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 && break
-  $ENGINE inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { $ENGINE logs "$NAME" 2>&1 | tail -20; bad "pin mode: container stopped"; exit 1; }
+  $ENGINE inspect -f '{{.State.Running}}' "$NAME" | grep -q true || { $ENGINE logs "$NAME" 2>&1 | tail -20 | filter_log_lines; bad "pin mode: container stopped"; exit 1; }
   sleep 5
 done
 $ENGINE exec "$NAME" /opt/keycloak-cac/bin/cac-entrypoint.sh health >/dev/null 2>&1 && pass "pin mode: ready with the realm applied" || bad "pin mode: never became ready"
