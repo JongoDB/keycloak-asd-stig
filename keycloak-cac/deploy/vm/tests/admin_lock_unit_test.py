@@ -260,6 +260,33 @@ t("IDP_ADMIN_LOCK_WAIT=nan, inf or -inf, with the lock held, is refused like a n
   [o.split(" is not a number")[0] for o in outs],
   ["exit msg: REFUSED: IDP_ADMIN_LOCK_WAIT=%r" % v for v in ("nan", "inf", "-inf")])
 
+# 17. the real entry point, on the IdP host, with the lock held: the file runs as __main__ in a child process. The host's
+# config (a fixed path) comes from a test-only shim that answers os.path.exists() and open() for that one path; nothing
+# else is changed. PATH is empty, so a run that got past the lock would stop at the first tool it calls (docker),
+# without reaching Keycloak or the network.
+SHIM = """import builtins, io, os, runpy, sys
+CFG = "/srv/idp/config/keycloak-cac.env"
+real_open, real_exists = builtins.open, os.path.exists
+builtins.open = lambda f, *a, **k: io.StringIO("CAC_REALM=test\\n") if f == CFG else real_open(f, *a, **k)
+os.path.exists = lambda f: True if f == CFG else real_exists(f)
+tool = sys.argv[1]; sys.argv = [tool] + sys.argv[2:]
+runpy.run_path(tool, run_name="__main__")
+"""
+EMPTY = os.path.join(D, "empty-path"); os.makedirs(EMPTY, exist_ok=True)
+def cli_on_host(*args):
+    env = dict(os.environ, IDP_ADMIN_LOCK=LOCK, IDP_ADMIN_LOCK_WAIT="1", PATH=EMPTY)
+    r = subprocess.run([sys.executable, "-I", "-c", SHIM, TOOL] + list(args), capture_output=True, text=True, env=env, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+p = holder()
+try:
+    g = cli_on_host("guard", "--fix")
+    o = cli_on_host("grant", "someone", "idp-admin")
+finally:
+    p.kill(); p.wait()
+t("the real entry point on the IdP host, lock held: guard --fix is SKIPPED (exit 1), grant is REFUSED, no traceback",
+  (g[0], "STIG-ADMIN-GUARD-SKIPPED" in g[1], o[0] != 0, "REFUSED: another idp-admin.py command is running" in o[1],
+   "Traceback" in g[1] + o[1]), (1, True, True, True, False))
+
 n = len(res); f = res.count(False)
 print(("FAIL: %d of %d" % (f, n)) if f else "PASS: %d/%d" % (n, n))
 sys.exit(1 if f else 0)
