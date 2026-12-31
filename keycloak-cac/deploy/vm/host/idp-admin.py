@@ -12,7 +12,7 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
         Microsoft Entra ID as a brokered OIDC provider (alias `entra`), members of the config's entra.memberDomain only. First broker login
         never creates an account and never matches by name or e-mail: it links only to the account whose admin-set
         entra_oid equals the token's oid. Post broker login: every Entra sign-in must also pass Keycloak TOTP -
-        an account with none is asked to enrol one, except an administrator (any realm-management role), who is
+        an account with none is asked to enroll one, except an administrator (any realm-management role), who is
         REFUSED (no enrolment after Entra's single factor) - unless that sign-in's ID token, from a tenant
         `entra-mfa` trusts, reports Entra's MFA (amr contains "mfa"); everyone gets the concurrent-session limit. A re-run keeps the trusted tenants as they are.
         Created DISABLED unless --enable. Idempotent.
@@ -697,7 +697,7 @@ def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
     """Post broker login. Every identity-provider sign-in whose validated ID token does not vouch for MFA - from
     `alias`, one of `mfa_tenants`, amr containing "mfa"; conditional-stig-idp-mfa-unproven, which fails closed: no
     tenants = never vouched - meets Keycloak's OTP form: an account with an OTP enters it, one with none is asked to
-    enrol one. An administrator (any realm-management role: stig-extensions' conditional-stig-administrator) with NO
+    enroll one. An administrator (any realm-management role: stig-extensions' conditional-stig-administrator) with NO
     enrolled second factor is refused first (stig-admin-second-factor-required), never offered enrolment after the
     provider's single factor. Then the concurrent-session limit, for everyone.
     An earlier shape becomes this one IN PLACE and never weaker: the new sub-flow is built DISABLED, complete, and only
@@ -4554,7 +4554,8 @@ def cmd_client_secret(a):
 def cmd_entra_amr(a):
     """A user's recent sign-in events with the tenant-MFA decision (event details stig_idp_mfa*: accepted or refused,
     the reason, the amr method names of THAT sign-in). Nothing is stored on the user; the realm's stored events are the
-    record (and the audit log line STIG-ADMIN-SECOND-FACTOR-IDP-MFA). Only administrators' Entra sign-ins are decided."""
+    record (and the audit log line STIG-ADMIN-SECOND-FACTOR-IDP-MFA). Every Entra sign-in that reaches the post-broker
+    flow's provider-MFA condition is decided."""
     kc = KC(); u = kc.api("GET", "/users/%s" % user(kc, a.username)["id"])
     links = [l["identityProvider"] for l in kc.api("GET", "/users/%s/federated-identity" % u["id"]) or []]
     ev = kc.api("GET", "/events?user=%s&type=LOGIN&type=LOGIN_ERROR&max=%d" % (q(u["id"]), a.max)) or []
@@ -4565,7 +4566,7 @@ def cmd_entra_amr(a):
             time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((e.get("time") or 0) / 1000)), e.get("type"),
             d.get("identity_provider", "-"), e.get("clientId"),
             (" tenant-MFA %s (%s) amr=[%s]" % (d["stig_idp_mfa"], d.get("stig_idp_mfa_reason"), d.get("stig_idp_mfa_amr", "")))
-            if "stig_idp_mfa" in d else " tenant-MFA not decided (not an administrator's Entra sign-in)"))
+            if "stig_idp_mfa" in d else " tenant-MFA not decided (no decision on this event)"))
     if (u.get("attributes") or {}).get("entra_amr"):
         print("  note: a stale entra_amr %s is stored from the retired mapper; nothing reads it" % u["attributes"]["entra_amr"])
 
@@ -4674,7 +4675,7 @@ def cmd_entra_mfa(a):
     print("entra-mfa: post broker %s" % flow_shape(kc, POST_BROKER))
     print("entra-mfa: %s" % ("an Entra sign-in from tenant(s) %s whose ID token's amr contains \"mfa\" needs no further second "
                              "factor; anything else (another tenant, no or malformed amr, a guest) meets the OTP form - an administrator "
-                             "with no enrolled factor is refused, anyone else is asked to enrol one" % after[1]
+                             "with no enrolled factor is refused, anyone else is asked to enroll one" % after[1]
                              if after[1] else "OFF: every Entra sign-in meets the OTP form (an administrator with no enrolled factor is refused)"))
     drift = entra_mfa_report(kc) if not a.trust_tenant and not a.off else []
     for line in drift:
