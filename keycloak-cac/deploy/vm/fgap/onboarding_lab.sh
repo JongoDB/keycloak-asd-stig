@@ -94,6 +94,11 @@ print("%s  [log] V-222447: the Referer is recorded sanitised and correlates with
       % ("PASS" if ok else "FAIL", len(r), (bad or lab or ["(none)"])[0][:200]))
 sys.exit(0 if ok else 1)' || RC=1
   # (grep -c, not -q: -q stops reading, docker logs gets SIGPIPE, and pipefail turns a match into a failure)
+  if [ "$TEST" = settings_lab_test.py ]; then      # the reason behind the test's create 403 (the response says only "not allowed")
+    if [ "$(docker logs --since "$START" "$NAME" 2>&1 | grep 'STIG-ACCOUNTS-REFUSED' | grep 'op=create' | grep -c 'group /roles/idp-email-domains-manager is in the /roles tree')" -gt 0 ]; then
+      echo "PASS  [log] the create into the settings group was refused as in the /roles tree (the logged reason, not only the 403)"
+    else echo "FAIL  [log] no create refusal naming the /roles tree for the settings group"; RC=1; fi
+  fi
   if [ "$(docker logs "$NAME" 2>&1 | grep -c 'STIG-REFERER-AUDIT on')" -gt 0 ]; then echo "PASS  [log] start-up line: STIG-REFERER-AUDIT on"; else echo "FAIL  [log] no STIG-REFERER-AUDIT on line at start-up"; RC=1; fi
   # the same image with the audit switched off by a deployment variable: a WARN at start-up says so
   OFF="$NAME-off"; docker run -d --name "$OFF" -e CAC_LAB_MODE=true -e KC_DB=dev-file -e CAC_PUBLIC_URL="https://localhost:8443" \
