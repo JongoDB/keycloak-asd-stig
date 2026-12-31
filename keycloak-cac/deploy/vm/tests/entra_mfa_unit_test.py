@@ -162,11 +162,25 @@ def admin_still_strict(kc):
             return True
     return False
 
-def watched(kc):
+def new_one_complete(kc):
+    """False if the new sub-flow runs (CONDITIONAL or REQUIRED) before it is complete: its nested administrators'
+    sub-flow (the administrator condition and the refusal, each REQUIRED) not yet ahead of the OTP form - an
+    administrator with no factor could then enrol one, and a later refusal would pass"""
+    top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
+    if top.get(EVERYONE) not in ("CONDITIONAL", "REQUIRED"):
+        return True
+    k = [x for x, r in kids(kc, EVERYONE)]; a = dict(kids(kc, ADMINS))
+    return ("SUB:" + ADMINS in k and dict(kids(kc, EVERYONE))["SUB:" + ADMINS] in ("CONDITIONAL", "REQUIRED")
+            and a.get("conditional-stig-administrator") == "REQUIRED" and a.get("stig-admin-second-factor-required") == "REQUIRED"
+            and ("auth-otp-form" not in k or k.index("SUB:" + ADMINS) < k.index("auth-otp-form")))
+
+def watched(kc, early=None):
     bad = []
     def w(method, p):
         if not admin_still_strict(kc):
             bad.append((method, p, kids(kc, M.POST_BROKER)))
+        if early is not None and not new_one_complete(kc):
+            early.append((method, p, kids(kc, EVERYONE)))
     kc.watch = w
     return bad
 
@@ -206,13 +220,15 @@ check("the post-broker sub-flow is the one for every provider sign-in: %r" % EVE
 # ---- migration, never weaker
 for name, sk in (("the previous shape (an administrators-only sub-flow)", PREV), ("the live shape before it (cua on a stored entra_amr)", LIVE),
                  ("an older shape (conditional-user-role, no refusal)", OLDER)):
-    kc = base_realm(sk); bad = watched(kc)
+    early = []; kc = base_realm(sk); bad = watched(kc, early)
     r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
     check("migrate %s: ends in the current shape (the condition, the nested administrators' step, the OTP form)" % name,
           not isinstance(r, BaseException) and is_current(kc),
           (repr(r)[:80] if isinstance(r, BaseException) else "", kids(kc, M.POST_BROKER), kids(kc, EVERYONE), kids(kc, ADMINS)))
     check("... after EVERY write an administrator whose token does not vouch still meets a factor, refused without one",
           not bad and len(kc.writes) > 0, bad[:2] or "%d writes" % len(kc.writes))
+    check("... and the new sub-flow never runs before its nested administrators' refusal sits ahead of the OTP form",
+          not early, early[:1])
     check("... and the condition trusts exactly the given tenant, amr mfa, no acr",
           not isinstance(r, BaseException) and M.idp_mfa_drift(kc, "entra", [T1]) == [], quiet(M.idp_mfa_drift, kc, "entra", [T1])[0])
     w0 = len(kc.writes); quiet(M.post_broker_flow, kc, "entra", T1, [T1])
@@ -247,6 +263,7 @@ cases = [("accept-amr edited to pwd (one factor would pass)", lambda k: edit_cfg
          ("the administrators' step DISABLED", lambda k: ex(k, EVERYONE, "SUB:" + ADMINS).update(requirement="DISABLED")),
          ("conditional-stig-administrator DISABLED", lambda k: ex(k, ADMINS, "conditional-stig-administrator").update(requirement="DISABLED")),
          ("the gate DISABLED", lambda k: ex(k, ADMINS, "stig-admin-second-factor-required").update(requirement="DISABLED")),
+         ("the tenant-MFA condition ALTERNATIVE", lambda k: cond(k).update(requirement="ALTERNATIVE")),
          ("the OTP form ALTERNATIVE", lambda k: ex(k, EVERYONE, "auth-otp-form").update(requirement="ALTERNATIVE"))]
 for name, mut in cases:
     kc = current()
@@ -303,6 +320,17 @@ check("fix: the tenant-MFA condition DISABLED (an emergency stop) -> kept DISABL
 kc = current(tenants=(T1, T2))
 done = M.fix_idp_mfa(kc, "entra", [T1, T3])
 check("fix: live trusts T1+T2, config T1+T3 -> narrowed to T1 (T2 dropped, T3 NOT added)", M.live_idp_mfa(kc) == ("entra", [T1]), (done, M.live_idp_mfa(kc)))
+kc = current()
+kc.add_exec(M.POST_BROKER, sub=PREVIOUS, req="CONDITIONAL")
+for prov, req, cfg in PREV:
+    kc.add_exec(PREVIOUS, prov, req, cfg=cfg)
+d = M.idp_mfa_drift(kc, "entra", [T1])
+check("drift reported: the administrators-only sub-flow still present beside the current shape", any(PREVIOUS in x for x in d), d)
+kc = current()
+kc.add_exec(EVERYONE, "conditional-user-role", "REQUIRED"); kc.add_exec(ADMINS, "auth-otp-form", "REQUIRED")
+r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+check("a re-run removes executions left from an earlier shape, in both sub-flows",
+      not isinstance(r, BaseException) and is_current(kc), (repr(r)[:80] if isinstance(r, BaseException) else "", kids(kc, EVERYONE), kids(kc, ADMINS)))
 kc = current(tenants=())
 done = M.fix_idp_mfa(kc, "entra", [T1])
 check("fix: live trusts nobody, config T1 -> left trusting nobody (never widened), drift still reported",
