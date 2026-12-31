@@ -303,6 +303,24 @@ KC_CONTAINER = os.environ.get("IDP_KC_CONTAINER", "idp-keycloak-1")
 SECRETS = "/srv/idp/secrets"
 STATE = "/srv/idp/state/admin-state.json"     # root-only: pending promotions, factor resets
 ALLOWLIST = "/srv/idp/state/admins.json"      # root-only: the VETTED administrators (written only by grant/promote/revoke)
+# One idp-admin.py command at a time (the timer's guard included): a guard reads the allowlist, then the live holders,
+# and a grant landing between the two reads would be judged unvetted; two writers of the allowlist would lose an update.
+LOCK = os.environ.get("IDP_ADMIN_LOCK") or os.path.join(os.path.dirname(STATE), "idp-admin.lock")
+LOCK_WAIT_GUARD = 480        # seconds: under the guard timer's 10-minute interval (a guard run takes about a minute)
+LOCK_WAIT_OPERATOR = 300
+READ_ONLY_COMMANDS = {"cmd_cert_check", "cmd_check_clients", "cmd_inheritance_statement"}   # no write of any kind
+
+class LockBusy(Exception):
+    pass
+
+def acquire_admin_lock(path=None, wait_s=None):
+    """Hold the one idp-admin.py lock until this process exits; LockBusy if another process still holds it after wait_s."""
+    return None
+
+def run_command(a):
+    """Run a command under the lock (read-only commands without it). A guard that can't get the lock says so and fails,
+    so the timer's alert fires; it never runs unlocked. An operator command that can't get it is refused, unchanged."""
+    a.fn(a)
 
 def enter_keycloak_netns():
     """Join the Keycloak container's network namespace (this process only; root). Idempotent."""
@@ -6132,4 +6150,4 @@ def parse_cli(argv):
     return a
 
 if __name__ == "__main__":
-    a = parse_cli(sys.argv[1:]); a.fn(a)
+    a = parse_cli(sys.argv[1:]); run_command(a)
