@@ -16,13 +16,22 @@ _NAMES_A_CREDENTIAL = re.compile(r"token|secret|password|key=", re.IGNORECASE)
 
 
 def filter_log_lines(text):
+    # lines end at \n only, as in the shell filter (str.splitlines() would also break on \r, \v, \f and others)
     return "".join(WITHHELD + ("\n" if l.endswith("\n") else "") if _NAMES_A_CREDENTIAL.search(l) else l
-                   for l in (text or "").splitlines(keepends=True))
+                   for l in re.split(r"(?<=\n)", text or "") if l)
 
 
 def tail_filtered(text, n):
-    """The last n characters of text, for printing: filtered as whole lines, then cut."""
-    return filter_log_lines(text[-n:])
+    """The last n characters of text, for printing: filtered as whole lines, then cut. A line the cut lands inside is
+    dropped, so no part of a line is printed without the whole line having been filtered."""
+    f = filter_log_lines(text)
+    if len(f) <= n:
+        return f
+    t = f[-n:]
+    if f[-n - 1] != "\n":
+        i = t.find("\n")
+        t = t[i + 1:] if i >= 0 else ""
+    return t
 
 
 def unfiltered_prints(path):
@@ -36,7 +45,7 @@ def unfiltered_prints(path):
 
     def unwrapped(node):
         """True if node reaches .stdout/.stderr/.read() without passing through a filter_log_lines() call."""
-        if isinstance(node, ast.Call) and name(node.func) == "filter_log_lines":
+        if isinstance(node, ast.Call) and name(node.func) in ("filter_log_lines", "tail_filtered"):
             return False
         if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr"):
             return True

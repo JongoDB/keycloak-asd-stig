@@ -49,7 +49,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from log_filter import filter_log_lines  # noqa: E402  printed container, tool and app output names no credential
+from log_filter import filter_log_lines, tail_filtered  # noqa: E402  printed container, tool and app output names no credential
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(os.path.dirname(HERE))
@@ -609,7 +609,7 @@ def run_app(name, auth, adm, op, users, ca, work):
         log.close()
         if FAILS or os.environ.get("E2E_SHOW_LOG"):
             with open(os.path.join(work, cid + ".log")) as f:
-                print("  --- app log (%s) ---\n  " % tag + filter_log_lines(f.read()[-3000:]).replace("\n", "\n  "))
+                print("  --- app log (%s) ---\n  " % tag + tail_filtered(f.read(), 3000).replace("\n", "\n  "))
 
 
 def main():
