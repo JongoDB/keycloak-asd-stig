@@ -94,25 +94,120 @@ try:
 finally:
     p.kill(); p.wait()
 
-# 7. off the IdP host (no state directory), a command stops with the tool's own message, not a traceback
+# 7. off the IdP host (no config), a command stops with the tool's own message, decided the way KC() decides it
 env = dict(os.environ, IDP_ADMIN_LOCK=os.path.join(D, "no-such-dir", "idp-admin.lock"))
 r = subprocess.run([sys.executable, "-I", TOOL, "grant", "someone", "idp-admin"], capture_output=True, text=True, env=env, timeout=60)
-t("with no state directory, a command stops with 'run this ON the IdP host', not a traceback",
-  (r.returncode != 0, "run this ON the IdP host" in r.stderr, "Traceback" in r.stderr), (True, True, False))
+t("off the IdP host, a command stops with KC()'s 'no <config>: run this ON the IdP host', not a traceback",
+  (r.returncode != 0, ("no %s: run this ON the IdP host" % m.CFG_FILE) in r.stderr, "Traceback" in r.stderr), (True, True, False))
 
-# 8. the read-only list names only commands that make no write of any kind
+# in-process runs of run_command() with a recording command, on the host (a config present) or off it
+def run(fn_name, on_host, host=None, lock=None, env_wait=None, probe=True):
+    called = []
+    def fn(a):
+        held = None
+        if not probe:
+            called.append(None); return
+        try:
+            m.acquire_admin_lock(m.LOCK, 0); held = False
+        except m.LockBusy:
+            held = True
+        called.append(held)
+    fn.__name__ = fn_name
+    class A:
+        pass
+    a = A(); a.fn = fn; a.host = host
+    saved = (m.CFG, m.LOCK, os.environ.get("IDP_ADMIN_LOCK_WAIT"))
+    m.CFG = {"KC_HOSTNAME": "x"} if on_host else {}
+    m.LOCK = lock or LOCK
+    if env_wait is None:
+        os.environ.pop("IDP_ADMIN_LOCK_WAIT", None)
+    else:
+        os.environ["IDP_ADMIN_LOCK_WAIT"] = env_wait
+    out = "returned"
+    try:
+        m.run_command(a)
+    except SystemExit as e:
+        out = "exit %s" % (e.code if isinstance(e.code, int) else "msg: " + str(e.code))
+    except Exception as e:      # noqa: BLE001
+        out = type(e).__name__
+    finally:
+        m.CFG, m.LOCK = saved[0], saved[1]
+        if saved[2] is None:
+            os.environ.pop("IDP_ADMIN_LOCK_WAIT", None)
+        else:
+            os.environ["IDP_ADMIN_LOCK_WAIT"] = saved[2]
+    return out, called
+
+# 8. (a) add-client --host from the operator's workstation: no local lock; the remote side takes its own
+out, called = run("cmd_add_client", on_host=False, host="idp-host", lock=os.path.join(D, "no-such-dir", "idp-admin.lock"))
+t("add-client --host from the workstation runs (it reaches the remote call), with no local lock", (out, called), ("returned", [False]))
+
+# 9. (b) on a fresh IdP host, where the state directory doesn't exist yet: created as _write_json would, then locked
+fresh = os.path.join(D, "fresh", "state")
+out, called = run("cmd_grant", on_host=True, lock=os.path.join(fresh, "idp-admin.lock"))
+mode = oct(os.stat(fresh).st_mode & 0o777) if os.path.isdir(fresh) else None
+t("on a fresh host the state directory is created (0700) and the command runs under the lock", (out, called, mode), ("returned", [True], "0o700"))
+
+# 10. (d) after a failed wait, neither the guard's function nor an operator command's runs at all
+p = holder()
+try:
+    g = run("cmd_guard", on_host=True, env_wait="1")
+    o = run("cmd_grant", on_host=True, env_wait="1")
+    t("after a failed wait the guard exits 1 without running, and an operator command is refused without running",
+      (g[0], g[1], o[0].startswith("exit msg: REFUSED"), o[1]), ("exit 1", [], True, []))
+finally:
+    p.kill(); p.wait()
+
+# 11. (f) the waits: 480 s for the guard, 300 s for any other command, when the environment doesn't set one
+seen = []
+real = m.acquire_admin_lock
+class _H:
+    def close(self):
+        pass
+m.acquire_admin_lock = lambda path=None, wait_s=None: (seen.append(wait_s), _H())[1]
+try:
+    run("cmd_guard", on_host=True, probe=False); run("cmd_grant", on_host=True, probe=False)
+finally:
+    m.acquire_admin_lock = real
+t("the guard waits 480 s and an operator command 300 s", seen, [480, 300])
+
+# 12-13. (g) a bad IDP_ADMIN_LOCK_WAIT, and a lock the caller may not open, each stop with a message, not a traceback
+out, _ = run("cmd_grant", on_host=True, env_wait="ten")
+t("a non-numeric IDP_ADMIN_LOCK_WAIT stops with a message naming it", (out.startswith("exit msg:"), "IDP_ADMIN_LOCK_WAIT" in out), (True, True))
+ro = os.path.join(D, "readonly"); os.makedirs(ro); os.chmod(ro, 0o500)
+try:
+    out, _ = run("cmd_grant", on_host=True, lock=os.path.join(ro, "idp-admin.lock"))
+finally:
+    os.chmod(ro, 0o700)
+t("a lock that can't be opened (permission) stops with a message naming the lock", (out.startswith("exit msg:"), "idp-admin.lock" in out), (True, True))
+
+# 14. (e) the read-only list: no read-only command reaches a writer through the functions it calls, and the check does
+# see the writers in add-client and delegate-test-twin. Writers: Keycloak's write methods, the state writers, and file
+# replace/remove; it doesn't follow method calls on objects or what a subprocess runs.
 tree = ast.parse(open(TOOL).read())
 fns = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
-WRITES = {"_write_json", "save_state", "allowlist_put", "allowlist_drop", "publish_allowlist", "guard", "put_user", "demote"}
+MARKS = {"_write_json", "save_state", "os.replace", "os.remove", "os.unlink"}
 def writes(f):
     for n in ast.walk(f):
-        if isinstance(n, ast.Constant) and n.value in ("PUT", "POST", "DELETE"):
+        if isinstance(n, ast.Constant) and n.value in ("PUT", "POST", "DELETE", "PATCH"):
             return True
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in WRITES:
+        if isinstance(n, ast.Call) and ast.unparse(n.func) in MARKS:
             return True
     return False
-t("every read-only command exists and makes no write call",
-  sorted((c, c in fns and not writes(fns[c])) for c in m.READ_ONLY_COMMANDS), sorted((c, True) for c in m.READ_ONLY_COMMANDS))
+def reaches_writer(name):
+    seen_, todo = set(), [name]
+    while todo:
+        x = todo.pop()
+        if x in seen_ or x not in fns:
+            continue
+        seen_.add(x)
+        if writes(fns[x]):
+            return True
+        todo += [n.func.id for n in ast.walk(fns[x]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    return False
+t("no read-only command reaches a writer, and the check sees add-client's and delegate-test-twin's",
+  (sorted((c, c in fns and not reaches_writer(c)) for c in m.READ_ONLY_COMMANDS), reaches_writer("cmd_add_client"), reaches_writer("cmd_delegate_test_twin")),
+  (sorted((c, True) for c in m.READ_ONLY_COMMANDS), True, True))
 
 n = len(res); f = res.count(False)
 print(("FAIL: %d of %d" % (f, n)) if f else "PASS: %d/%d" % (n, n))
