@@ -12,8 +12,12 @@ import sys
 WITHHELD = "(withheld: names a credential)"
 
 
+_NAMES_A_CREDENTIAL = re.compile(r"token|secret|password|key=", re.IGNORECASE)
+
+
 def filter_log_lines(text):
-    return text
+    return "".join(WITHHELD + ("\n" if l.endswith("\n") else "") if _NAMES_A_CREDENTIAL.search(l) else l
+                   for l in (text or "").splitlines(keepends=True))
 
 
 def unfiltered_prints(path):

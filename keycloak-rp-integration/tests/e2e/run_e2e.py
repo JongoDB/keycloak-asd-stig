@@ -48,6 +48,9 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from log_filter import filter_log_lines  # noqa: E402  printed container, tool and app output names no credential
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(os.path.dirname(HERE))
 REPO = os.path.dirname(SKILL)
@@ -142,7 +145,8 @@ def start_keycloak(work, password):
                     "--https-certificate-file=/certs/tls.crt", "--https-certificate-key-file=/certs/tls.key"],
                    check=True, capture_output=True)
     if not wait_http(KC + "/realms/master/.well-known/openid-configuration", verify=cert):
-        subprocess.run(["docker", "logs", "--tail", "60", CONTAINER])
+        r = subprocess.run(["docker", "logs", "--tail", "60", CONTAINER], capture_output=True, text=True)
+        print(filter_log_lines(r.stdout + r.stderr), end="")
         sys.exit("keycloak did not start")
     return cert
 
@@ -210,7 +214,7 @@ def register_client(adm, op, users, port, auth, work):
     extra = ["--allow-dev", "--owner", "e2e-apps"] + (["--secret-out", secret_file] if auth == "client-secret" else [])
     r = op.add_client(req, *extra)
     if not check(r.returncode == 0, "%s: kcstig.py add-client registers the dev request" % cid):
-        print(r.stdout + r.stderr)
+        print(filter_log_lines(r.stdout + r.stderr))
         raise SystemExit(1)
     with open(os.path.join(op.clients, cid + ".json")) as f:
         filed = json.load(f)
@@ -605,7 +609,7 @@ def run_app(name, auth, adm, op, users, ca, work):
         log.close()
         if FAILS or os.environ.get("E2E_SHOW_LOG"):
             with open(os.path.join(work, cid + ".log")) as f:
-                print("  --- app log (%s) ---\n  " % tag + f.read()[-3000:].replace("\n", "\n  "))
+                print("  --- app log (%s) ---\n  " % tag + filter_log_lines(f.read()[-3000:]).replace("\n", "\n  "))
 
 
 def main():
