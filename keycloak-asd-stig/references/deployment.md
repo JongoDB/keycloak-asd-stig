@@ -99,6 +99,9 @@ Replicas cluster through the database (`KC_CACHE_STACK=jdbc-ping`, baked into th
 Kubernetes API needed; allow TCP 7800/57800 between replicas (the chart's NetworkPolicy does). Two replicas behind a
 round-robin proxy (no sticky sessions) passed the full e2e suite: brute-force counting, session limits, OTP replay
 protection and logout are cluster-wide.
+A realm-setting write (`stig-accounts/settings/{name}`) claims the version it writes in the single-use store
+(`putIfAbsent`), so two writes that read the same value can't both succeed. That relies on `putIfAbsent` being atomic
+across replicas; not yet tested on a cluster.
 
 ## 8. Sizing (measured, Keycloak 26.8.2)
 | Scenario | Memory | CAC login |

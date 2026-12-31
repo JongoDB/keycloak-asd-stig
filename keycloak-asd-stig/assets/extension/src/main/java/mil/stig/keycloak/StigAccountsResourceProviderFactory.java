@@ -801,7 +801,12 @@ public class StigAccountsResourceProviderFactory implements AdminRealmResourcePr
             if (no != null) return no;
             // one write per version, cluster-wide: the check below and the write commit later, in this request's
             // transaction, so without the claim two writes that read the same version could both pass it
-            if (!AccountsPolicy.claimVersion((k, s) -> session.singleUseObjects().putIfAbsent(k, s), realm.getId(), name, version)) {
+            if (!AccountsPolicy.claimVersionUntilRollback((k, s) -> session.singleUseObjects().putIfAbsent(k, s),
+                    k -> session.singleUseObjects().remove(k),
+                    release -> session.getTransactionManager().enlistAfterCompletion(new org.keycloak.models.AbstractKeycloakTransaction() {
+                        @Override protected void commitImpl() { }                // kept for its life after a commit
+                        @Override protected void rollbackImpl() { release.run(); } // nothing written: free the version
+                    }), realm.getId(), name, version)) {
                 refused(name, "another change to this version is in progress or just made");
                 return err(Response.Status.CONFLICT, "the setting changed since it was read: read it again (after a minute, if it was changed back)");
             }

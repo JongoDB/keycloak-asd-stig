@@ -658,7 +658,10 @@ final class AccountsPolicy {
                                              java.util.function.Consumer<String> remove,
                                              java.util.function.Consumer<Runnable> onRollback,
                                              String realmId, String name, String version) {
-        return claimVersion(putIfAbsent, realmId, name, version);
+        if (!claimVersion(putIfAbsent, realmId, name, version)) return false;
+        String key = "stig-accounts-setting:" + realmId + ":" + name + ":" + version;
+        onRollback.accept(() -> remove.accept(key));
+        return true;
     }
     /** The set-up link's lifetime in seconds: the request's, never more than 24 h; default 12 h; invalid -> -1. */
     static int lifespan(Integer requested) {
