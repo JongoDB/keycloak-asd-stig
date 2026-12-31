@@ -614,8 +614,11 @@ policies, not this IdP, decide what "mfa" means there.
 
 **How fresh the MFA is.** `amr` says how the person authenticated to the provider's session, not that they did so just
 now: a sign-in that Entra satisfies from its own SSO session carries the `amr` of that earlier authentication. The
-broker sends no `prompt=login`, and Entra's v1.0 endpoint is not documented to honour `max_age` (treat the broker's "pass max_age" as having
-no effect there), so how recent the MFA is depends only on the tenant's Conditional Access **sign-in frequency** for
-this app. Record that setting with the risk decision; to bound it from this side, an administrator client can demand
+Entra provider that keycloak-cac's `idp-admin.py entra` configures sends `prompt=login` on every request, asking
+Entra to authenticate the person again rather than answer from its session. Whether Entra also asks for MFA again is
+the tenant's Conditional Access decision, so `amr` can still name an MFA done earlier. That provider does not pass
+`max_age` on ("pass max_age" off), and Entra's v1.0 endpoint is not documented to honour it. A provider configured
+without `prompt=login` leaves how recent the MFA is to the tenant's Conditional Access **sign-in frequency** for this
+app alone. Record that setting with the risk decision; to bound it from this side, an administrator client can demand
 re-authentication itself (for example Keycloak's own step-up), which this condition does not do.
 
