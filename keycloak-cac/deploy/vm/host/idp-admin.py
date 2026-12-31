@@ -123,7 +123,7 @@ to 480 s (guard) or 300 s (any other), then the guard reports STIG-ADMIN-GUARD-S
 is refused, unchanged. IDP_ADMIN_LOCK_WAIT=<seconds> sets the wait. add-client --host takes no local lock; the run on
 --host takes it there.
 """
-import argparse, http.client, importlib.machinery, importlib.util, json, os, re, socket, ssl, subprocess, sys, time, urllib.parse
+import argparse, http.client, importlib.machinery, importlib.util, json, math, os, re, socket, ssl, subprocess, sys, time, urllib.parse
 
 # ------------------------------------------------------------------------- per-deployment configuration
 ADMIN_CONFIG_FILE = os.environ.get("IDP_ADMIN_CONFIG") or "/srv/idp/config/idp-admin.json"
@@ -356,6 +356,8 @@ def run_command(a):
     raw = os.environ.get("IDP_ADMIN_LOCK_WAIT")
     try:
         wait = float(raw) if raw else (LOCK_WAIT_GUARD if guard_run else LOCK_WAIT_OPERATOR)
+        if not math.isfinite(wait):     # nan, inf and -inf parse as floats
+            raise ValueError(raw)
     except ValueError:
         sys.exit("REFUSED: IDP_ADMIN_LOCK_WAIT=%r is not a number of seconds; nothing was changed" % raw)
     try:
