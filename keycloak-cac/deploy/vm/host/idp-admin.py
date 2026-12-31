@@ -684,6 +684,18 @@ def fix_idp_mfa(kc, alias, tenants):
             done.append("condition reset to trust %s, amr mfa only, no acr" % (keep or "no tenant"))
     return done
 
+def _sub_complete(kc):
+    """The new sub-flow's administrators' refusal is in place: its nested sub-flow (CONDITIONAL or REQUIRED) holds the
+    administrator condition and the refusal, each REQUIRED, ahead of the OTP form. Until then it must not run - an
+    administrator with no factor could enroll one at the OTP form and then pass a refusal that comes later."""
+    kids = _own(kc, POST_BROKER_SUB) or []
+    keys = [_key(e) for e in kids]
+    nested = [e for e in kids if _key(e) == "SUB:" + POST_BROKER_ADMINS]
+    adm = [(_key(e), e.get("requirement")) for e in _own(kc, POST_BROKER_ADMINS) or []]
+    return (bool(nested) and nested[0].get("requirement") in ("CONDITIONAL", "REQUIRED")
+            and (ADMIN_COND, "REQUIRED") in adm and (ADMIN_GATE, "REQUIRED") in adm
+            and (OTP_FORM not in keys or keys.index("SUB:" + POST_BROKER_ADMINS) < keys.index(OTP_FORM)))
+
 def _place(kc, parent, key, index):
     """Raise `parent`'s own execution `key` until it sits at `index` among its own executions."""
     while True:
@@ -701,9 +713,19 @@ def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
     enrolled second factor is refused first (stig-admin-second-factor-required), never offered enrolment after the
     provider's single factor. Then the concurrent-session limit, for everyone.
     An earlier shape becomes this one IN PLACE and never weaker: the new sub-flow is built DISABLED, complete, and only
-    then made CONDITIONAL, while the administrators-only sub-flow it replaces still runs; that one is deleted last."""
+    then made CONDITIONAL, while the administrators-only sub-flow it replaces still runs; that one is deleted last. An
+    existing new sub-flow that isn't complete (as a rollback with an earlier tool leaves it) is DISABLED first."""
     if not tenant:
         raise RuntimeError("post broker flow needs the tenant id")
+    # FIRST, before any other write: an existing new sub-flow keeps running while it's rebuilt only if it is already
+    # complete; an incomplete one (a rollback with an earlier tool empties it but leaves it CONDITIONAL) is DISABLED.
+    # It can only exist while the administrators-only sub-flow does (that one is deleted last), so disabling it is
+    # never weaker than before the change.
+    if any(f["alias"] == POST_BROKER for f in kc.api("GET", "/authentication/flows")):
+        for e in _own(kc, POST_BROKER):
+            if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB and e.get("requirement") != "DISABLED" \
+                    and not _sub_complete(kc):
+                _put_req(kc, POST_BROKER, e, "DISABLED")
     # every brokered sign-in, through a new or an EXISTING link, must come from `alias` in `tenant` and carry the
     # admin-set entra_oid: a link someone else made (a delegate via the admin API, the user via the account console)
     # signs nobody in
