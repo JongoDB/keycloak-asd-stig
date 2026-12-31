@@ -57,34 +57,80 @@ def run_captured(cmd, **kw):
 def run_checked(cmd, **kw):
     """run_captured(), for a step that must succeed: on a non-zero exit, its output is printed filtered and the run stops
     with CalledProcessError, as check=True would."""
-    return run_captured(cmd, **kw)
+    r = run_captured(cmd, **kw)
+    if r.returncode:
+        print(tail_filtered(r.stdout + r.stderr, 3000), flush=True)
+        raise subprocess.CalledProcessError(r.returncode, cmd)
+    return r
 
 
 def unfiltered_prints(path):
-    """Line numbers in run_e2e.py where a `docker logs` call isn't captured, where print() is given a process's
-    stdout/stderr or a file's contents without filter_log_lines() around them, where a filter is given text that was
-    already cut, and where text is read in a way that turns a lone \\r into \\n before the filter sees it (a file's
-    .read() reaching a print, or a capture with text=True or universal_newlines=True): read_log() and run_captured()
-    keep a line whole."""
+    """Line numbers in run_e2e.py where:
+      - a subprocess.run or subprocess.Popen doesn't capture its output (no capture_output, stdout or stderr), except a
+        docker run -d, which prints only the new container's id;
+      - print() or a raise is given a process's stdout/stderr, a file's .read(), or a response's .text without
+        filter_log_lines() around it, directly or through a variable assigned from one (followed through plain
+        assignments, slices, joins and str methods, not through other function calls, attributes or containers);
+      - a filter is given text that was already cut;
+      - text is read in a way that turns a lone \\r into \\n before the filter sees it: a file's .read() inside a print,
+        or a capture with text= or universal_newlines= set to anything but False or None, or with encoding= or errors=.
+    read_log() and run_captured() keep a line whole."""
     tree = ast.parse(open(path, encoding="utf-8").read())
     found = []
 
     def name(f):
         return f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
 
+    tainted = set()
+
     def unwrapped(node):
-        """True if node reaches .stdout/.stderr/.read() without passing through a filter_log_lines() call."""
+        """True if node reaches .stdout/.stderr/.text/.read(), or a variable assigned from one, without passing through a
+        filter_log_lines() call."""
         if isinstance(node, ast.Call) and name(node.func) in ("filter_log_lines", "tail_filtered"):
             return False
-        if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr"):
+        if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr", "text"):
+            return True
+        if isinstance(node, ast.Name) and node.id in tainted:
             return True
         if isinstance(node, ast.Call) and name(node.func) == "read":
             return True
         return any(unwrapped(c) for c in ast.iter_child_nodes(node))
 
+    def text_of(node):
+        """True if node IS unfiltered text: .stdout/.stderr/.text, a .read(), a variable holding one, or such text
+        sliced, joined or with a str method applied. A function's result (re.search(..., page.text)) isn't."""
+        if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr", "text"):
+            return True
+        if isinstance(node, ast.Name):
+            return node.id in tainted
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            return node.func.attr == "read" or (node.func.attr in ("strip", "rstrip", "lstrip", "decode", "replace", "lower",
+                                                                    "upper", "splitlines", "split") and text_of(node.func.value))
+        if isinstance(node, ast.Subscript):
+            return text_of(node.value)
+        if isinstance(node, ast.BinOp):
+            return text_of(node.left) or text_of(node.right)
+        if isinstance(node, ast.JoinedStr):
+            return any(text_of(v.value) for v in node.values if isinstance(v, ast.FormattedValue))
+        return False
+
+    while True:                     # variables holding unfiltered text, through plain assignments
+        before = len(tainted)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and text_of(n.value):
+                tainted.update(t.id for t in n.targets if isinstance(t, ast.Name))
+        if len(tainted) == before:
+            break
     for n in ast.walk(tree):
+        if isinstance(n, ast.Raise) and n.exc is not None and unwrapped(n.exc):
+            found.append(n.lineno)          # a traceback prints the exception's text
         if not isinstance(n, ast.Call):
             continue
+        if isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess" \
+                and n.func.attr in ("run", "Popen") and not ({"capture_output", "stdout", "stderr"} & {k.arg for k in n.keywords}):
+            words = [e.value for e in n.args[0].elts if isinstance(e, ast.Constant)] if n.args and isinstance(n.args[0], ast.List) else []
+            if words[:3] != ["docker", "run", "-d"]:
+                found.append(n.lineno)      # its output goes straight to the log
         if name(n.func) in ("run", "Popen") and n.args and isinstance(n.args[0], ast.List):
             words = [e.value for e in n.args[0].elts if isinstance(e, ast.Constant)]
             kws = {k.arg for k in n.keywords}
@@ -96,7 +142,9 @@ def unfiltered_prints(path):
             found.append(n.lineno)          # cut before it is filtered: a cut inside a line hides its credential word
         if name(n.func) == "print" and any(isinstance(x, ast.Call) and name(x.func) == "read" for a in n.args for x in ast.walk(a)):
             found.append(n.lineno)          # a text-mode read turns a lone \r into \n: use read_log()
-        if any(k.arg in ("text", "universal_newlines") and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
+        if any(k.arg in ("text", "universal_newlines") and not (isinstance(k.value, ast.Constant) and k.value.value in (False, None))
+               for k in n.keywords) or (name(n.func) in ("run", "Popen", "check_output", "run_captured")
+                                         and any(k.arg in ("encoding", "errors") for k in n.keywords)):
             found.append(n.lineno)          # a capture that turns a lone \r into \n: use run_captured()
     return sorted(set(found))
 
@@ -192,6 +240,8 @@ def self_test():
         'subprocess.run(["t"], stdout=subprocess.DEVNULL)\n'
         'subprocess.Popen(["t"])\n'                                                                  # 18
         'raise RuntimeError(filter_log_lines(resp.text)[:300])\n'
+        'm = re.search("x", resp.text)\n'
+        'print("matched: %s" % bool(m))\n'                                                        # a function's result
     )
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
         t.write(fx2)
@@ -211,7 +261,12 @@ def self_test():
             got = e.returncode
     st("run_checked: a failing step stops the run (CalledProcessError, its exit status) and prints its output filtered",
        (got, "VALUE" in out.getvalue(), WITHHELD in out.getvalue()), (3, False, True))
-    print(("FAIL self-test: %d of 17" % f) if f else "PASS self-test: 17/17")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        r = run_checked([sys.executable, "-I", "-c", "print('built')"])
+    st("run_checked: a step that succeeds returns its result and prints nothing", (r.returncode, r.stdout, out.getvalue()),
+       (0, "built\n", ""))
+    print(("FAIL self-test: %d of 18" % f) if f else "PASS self-test: 18/18")
     return 1 if f else 0
 
 
