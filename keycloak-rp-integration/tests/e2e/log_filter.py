@@ -287,6 +287,22 @@ def self_test():
            unfiltered_prints(t.name), [2, 3, 4])
     finally:
         os.unlink(t.name)
+    # ... and a docker run whose -d isn't its own option: given after the image, it belongs to the container's command
+    # and the run stays attached; a non-constant element before docker hides the command's start
+    fx4 = (
+        'import subprocess\n'
+        'subprocess.run(["docker", "run", img, "-d"])\n'                                           # 2
+        'subprocess.run([cmd, "docker", "run", "-d", img])\n'                                      # 3
+        'subprocess.run(["docker", "run", "-d", img])\n'
+        'subprocess.run(["docker", "run", "-d", "--name", name, img])\n'
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
+        t.write(fx4)
+    try:
+        st("the guard exempts a docker run only when its command starts docker, run, -d",
+           unfiltered_prints(t.name), [2, 3])
+    finally:
+        os.unlink(t.name)
     # a step that must succeed: a failure stops the run, and its output is printed only filtered
     import contextlib, io
     out, got = io.StringIO(), None
@@ -302,7 +318,7 @@ def self_test():
         r = run_checked([sys.executable, "-I", "-c", "print('built')"])
     st("run_checked: a step that succeeds returns its result and prints nothing", (r.returncode, r.stdout, out.getvalue()),
        (0, "built\n", ""))
-    print(("FAIL self-test: %d of 19" % f) if f else "PASS self-test: 19/19")
+    print(("FAIL self-test: %d of 20" % f) if f else "PASS self-test: 20/20")
     return 1 if f else 0
 
 
