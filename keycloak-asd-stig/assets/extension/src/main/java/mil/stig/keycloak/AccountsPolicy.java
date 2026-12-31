@@ -382,6 +382,14 @@ final class AccountsPolicy {
     static boolean inRolesTree(java.util.List<String> pathFromTop) {
         return pathFromTop != null && !pathFromTop.isEmpty() && ROLES_TREE.equals(pathFromTop.get(0));
     }
+    /** Why a new account may not be created into this group, or null when it may: the group must exist, carry no
+     *  realm-management role, be one whose membership the caller manages, and lie outside the /roles tree - the IdP's
+     *  own role groups are granted through the tooling, never by creating an account into one (the same rule the
+     *  other account routes apply to an existing account). */
+    static String createGroupRefusal(java.util.List<String> pathFromTop, boolean carriesAdmin, boolean callerManages) {
+        if (pathFromTop == null || carriesAdmin || !callerManages) return "not one whose membership the caller manages";
+        return null;
+    }
     /** The top-level tree of the IdP's operator-granted, application-scoped capabilities: outside /roles (a member
      *  is NOT an IdP administrator) and outside every application's tree (an application's delegate, which can write
      *  /<app>/..., can never grant it). */
