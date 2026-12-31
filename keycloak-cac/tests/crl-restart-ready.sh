@@ -217,14 +217,17 @@ check "source back: healthy after the retry" "$([ -n "$READY_AT" ] && echo 1 || 
 check "source back: every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
 check "STIG-CRL-INCOMPLETE logged while CRLs were missing" "$(docker logs "$N" 2>&1 | grep -c STIG-CRL-INCOMPLETE | grep -qv '^0$' && echo 1 || echo 0)"
 
-# 4. DODIDCA_70.crl permanently unavailable (gone from the source and the cache)
+# 4. DODIDCA_70.crl permanently unavailable (gone from the source and the cache). The container is stopped BEFORE the
+# cache is changed: a running container writes its installed CRLs back to the cache at the end of every refresh pass,
+# so a delete it can still overwrite proves nothing. docker stop + start is the restart docker restart performs.
+docker stop "$N" >/dev/null
 rm -f "$T/mirror/DODIDCA_70.crl"
 docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl'; RM=$(date +%s)
 # release the held pass; if the container is still running, its cache write lands now (up to 60 s)
 C0=$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true); rm -f "$T/mirror/.hold"
 for i in $(seq 1 30); do docker inspect -f '{{.State.Running}}' "$N" 2>/dev/null | grep -q true || break
   [ "$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true)" -gt "$C0" ] && break; sleep 2; done
-docker restart "$N" >/dev/null; S0=$(date +%s); early=""
+docker start "$N" >/dev/null; S0=$(date +%s); early=""
 for i in $(seq 1 40); do s=$(sample); case "$s" in "1 "*DODIDCA_70.crl*) early="$s"; break;; esac; sleep 2; done
 check "one CRL unavailable: not ready within the grace, naming it" "$([ -n "$early" ] && echo 1 || echo 0)" "$(printf '%s\n' "${early:0:120}" | filter_log_lines)"
 watch 300; S1=$(date +%s)
