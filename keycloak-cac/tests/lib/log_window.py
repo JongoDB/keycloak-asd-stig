@@ -24,15 +24,20 @@ def ts_ns(line):
 
 
 def split_at_refresh(lines):
-    """(window, after, refresh_ns): lines up to and including the first refresh line, the lines after it, and its
-    time; with no refresh line, (lines, [], None)."""
-    r = next((i for i, l in enumerate(lines) if REFRESH in l), None)
-    if r is None:
+    """(window, after, refresh_ns): the lines logged up to the first refresh line's time (that line included), the
+    lines logged strictly later, and that time; with no refresh line, (lines, [], None). Judged by Docker's timestamps
+    alone, never by position: a capture's stdout and stderr come one after the other, not interleaved. A line without a
+    timestamp goes with the line before it."""
+    stamped, t = [], None
+    for l in lines:
+        t = ts_ns(l) if ts_ns(l) is not None else t
+        stamped.append((t, l))
+    times = [t for t, l in stamped if REFRESH in l and t is not None]
+    if not times:
         return list(lines), [], None
-    at = ts_ns(lines[r])
-    mark = at - at % 10**9                     # today's rule: a mark cut down to the whole second
-    window = [l for l in lines if (ts_ns(l) or 0) < mark]
-    after = [l for l in lines if (ts_ns(l) or 0) >= mark]
+    at = min(times)
+    window = [l for t, l in stamped if t is None or t <= at]
+    after = [l for t, l in stamped if t is not None and t > at]
     return window, after, at
 
 
@@ -61,7 +66,10 @@ def self_test():
     w, a, at = split_at_refresh([L("30.1", M)])
     st("with no refresh line, nothing is after and the time is None", (a, at), ([], None))
     st("a Docker timestamp parses to nanoseconds", ts_ns(L("38.052766692", "x")) % 10**9, 52766692)
-    print(("FAIL self-test: %d of 7" % f) if f else "PASS self-test: 7/7")
+    lines = [L("38.209018209", "cac-pki: CRLs refreshed: 19 replaced"), L("38.052766692", M)]
+    st("a line listed after the refresh (the other stream) but logged before it isn't after it", missing_after(lines), [])
+    st("a one-digit fraction is tenths of a second", ts_ns(L("38.5", "x")) % 10**9, 500000000)
+    print(("FAIL self-test: %d of 9" % f) if f else "PASS self-test: 9/9")
     return 1 if f else 0
 
 
