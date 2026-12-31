@@ -47,6 +47,8 @@ jobs:
           exit $rc
       - name: Unit tests (validator, JSON Schema agreement, kcstig add-client refusals, reserved ids in clients.d, bypass forms)
         run: REQUIRE_JSONSCHEMA=1 python3 tests/test_client_request.py
+      - name: Output that the end-to-end run prints names no credential (its filter, no Docker)
+        run: python3 tests/e2e/log_filter.py --self-test
       - name: STIG inheritance note matches the control map
         run: python3 scripts/stig_note.py --check
       - name: The packaged IdP skill carries the tree's kcstig.py (add-client and its guards), byte for byte
