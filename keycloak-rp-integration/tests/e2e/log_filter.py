@@ -251,6 +251,23 @@ def self_test():
            [2, 3, 4, 5, 8, 10, 12, 13, 14, 15, 18])
     finally:
         os.unlink(t.name)
+    # ... and a run that sends only one stream away or into a file: the other still prints
+    fx3 = (
+        'import subprocess\n'
+        'subprocess.run(["t"], stdout=subprocess.DEVNULL)\n'                                        # 2
+        'subprocess.run(["t"], stderr=subprocess.DEVNULL)\n'                                        # 3
+        'subprocess.Popen(["t"], stdout=log)\n'                                                     # 4
+        'subprocess.run(["t"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n'
+        'subprocess.Popen(["t"], stdout=log, stderr=subprocess.STDOUT)\n'
+        'subprocess.run(["t"], capture_output=True)\n'
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
+        t.write(fx3)
+    try:
+        st("the guard names a run that sends only one of stdout and stderr away, and not one that sends both",
+           unfiltered_prints(t.name), [2, 3, 4])
+    finally:
+        os.unlink(t.name)
     # a step that must succeed: a failure stops the run, and its output is printed only filtered
     import contextlib, io
     out, got = io.StringIO(), None
@@ -266,7 +283,7 @@ def self_test():
         r = run_checked([sys.executable, "-I", "-c", "print('built')"])
     st("run_checked: a step that succeeds returns its result and prints nothing", (r.returncode, r.stdout, out.getvalue()),
        (0, "built\n", ""))
-    print(("FAIL self-test: %d of 18" % f) if f else "PASS self-test: 18/18")
+    print(("FAIL self-test: %d of 19" % f) if f else "PASS self-test: 19/19")
     return 1 if f else 0
 
 
