@@ -67,8 +67,9 @@ def run_checked(cmd, **kw):
 def unfiltered_prints(path):
     """Line numbers in run_e2e.py where unfiltered text may reach the log. It names at least these forms:
       - a subprocess.run or subprocess.Popen, spelled so, given neither capture_output nor both stdout= and stderr=
-        (only that each keyword is given is checked), except a list command starting docker run -d, which prints
-        only the new container's id when it succeeds; docker's own messages (a pull, a failure) still print;
+        (only that each keyword is given is checked), except a list command whose first three elements are the
+        constants "docker", "run" and "-d", which prints only the new container's id when it succeeds; docker's own
+        messages (a pull, a failure) still print;
       - a call named run or Popen, however it was imported, whose list command names docker and logs, given neither
         capture_output nor stdout=;
       - a print() whose positional arguments, or a raise whose exception, hold anywhere inside them a process's
@@ -78,7 +79,7 @@ def unfiltered_prints(path):
         of these sliced, combined with a binary operator (+, %, ...), put in an f-string, or with one of these methods
         called on it: strip, rstrip, lstrip, decode, replace, lower, upper, splitlines, split;
       - a filter_log_lines() or tail_filtered() call whose first argument holds a subscript (a cut before the filter);
-      - a .read() inside a print; a call given text= or universal_newlines= set to anything but a constant equal to
+      - a .read() in a print's positional arguments; a call given text= or universal_newlines= set to anything but a constant equal to
         False (such as 0) or None; and
         a call named run, Popen, check_output or run_captured given encoding= or errors= (each turns a lone \\r into
         \\n before the filter sees it).
@@ -102,7 +103,7 @@ def unfiltered_prints(path):
 
     def unwrapped(node):
         """True if node reaches .stdout/.stderr/.text/.read(), or a variable assigned from one, without passing through a
-        filter_log_lines() call."""
+        filter_log_lines() or tail_filtered() call."""
         if isinstance(node, ast.Call) and name(node.func) in ("filter_log_lines", "tail_filtered"):
             return False
         if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr", "text"):
@@ -147,8 +148,8 @@ def unfiltered_prints(path):
         if isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess" \
                 and n.func.attr in ("run", "Popen") and not ("capture_output" in {k.arg for k in n.keywords}
                                                           or {"stdout", "stderr"} <= {k.arg for k in n.keywords}):
-            words = [e.value for e in n.args[0].elts if isinstance(e, ast.Constant)] if n.args and isinstance(n.args[0], ast.List) else []
-            if words[:3] != ["docker", "run", "-d"]:
+            head = n.args[0].elts[:3] if n.args and isinstance(n.args[0], ast.List) else []
+            if [e.value if isinstance(e, ast.Constant) else None for e in head] != ["docker", "run", "-d"]:
                 found.append(n.lineno)      # its output goes straight to the log
         if name(n.func) in ("run", "Popen") and n.args and isinstance(n.args[0], ast.List):
             words = [e.value for e in n.args[0].elts if isinstance(e, ast.Constant)]
