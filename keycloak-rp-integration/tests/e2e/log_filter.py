@@ -65,18 +65,29 @@ def run_checked(cmd, **kw):
 
 
 def unfiltered_prints(path):
-    """Line numbers in run_e2e.py where one of exactly these forms occurs (any other assignment, print, source or
-    spelling isn't followed or judged):
-      - a subprocess.run or subprocess.Popen doesn't capture its output: neither capture_output nor both stdout= and
-        stderr= (a stream sent to one of them alone leaves the other printed), except a docker run -d, which prints only
-        the new container's id when it succeeds;
-      - print() or a raise is given a process's stdout/stderr, a file's .read(), or a response's .text without
-        filter_log_lines() around it, directly or through a variable that a plain `name = value` assigned from one, the
-        value being such text, a variable already followed, or one of these sliced, concatenated with +, put in an
-        f-string, or with a str method called on it;
-      - a filter is given text that was already cut;
-      - text is read in a way that turns a lone \\r into \\n before the filter sees it: a file's .read() inside a print,
-        or a capture with text= or universal_newlines= set to anything but False or None, or with encoding= or errors=.
+    """Line numbers in run_e2e.py where unfiltered text may reach the log. It names at least these forms:
+      - a subprocess.run or subprocess.Popen, spelled so, given neither capture_output nor both stdout= and stderr=
+        (only that each keyword is given is checked), except a list command starting docker run -d, which prints
+        only the new container's id when it succeeds; docker's own messages (a pull, a failure) still print;
+      - a call named run or Popen, however it was imported, whose list command names docker and logs, given neither
+        capture_output nor stdout=;
+      - print() or a raise whose argument holds, anywhere inside it, a process's .stdout/.stderr, a response's .text,
+        a .read(), or a followed variable, outside a filter_log_lines() or tail_filtered() call;
+      - a followed variable: one a plain `name = value` assigned from such text, from a followed variable, or from one
+        of these sliced, combined with a binary operator (+, %, ...), put in an f-string, or with one of these methods
+        called on it: strip, rstrip, lstrip, decode, replace, lower, upper, splitlines, split;
+      - a filter_log_lines() or tail_filtered() call whose argument holds a subscript (a cut before the filter);
+      - a .read() inside a print; a call given text= or universal_newlines= set to anything but False or None; and
+        a call named run, Popen, check_output or run_captured given encoding= or errors= (each turns a lone \\r into
+        \\n before the filter sees it).
+    Other forms aren't guaranteed to be followed or named; for example, these aren't: a function's result kept in a
+    variable (o = json.loads(r.text)), other methods (rsplit, partition, ...), +=, unpacking, := outside a print, a
+    for loop's target, text stored in an attribute or a container, a function's arguments or return value,
+    sys.stdout.write, logging, warnings, assert, a response's .content, an aliased subprocess run that isn't a
+    docker logs, an aliased docker logs given stdout= alone, and capture_output=False or stderr=None written out
+    (each counts as given).
+    It also names some harmless forms, failing closed; for example: any expression in a print that holds such text
+    (print(len(r.stdout))), and an index inside a filter call's argument (filter_log_lines(d["log"])).
     read_log() and run_captured() keep a line whole."""
     tree = ast.parse(open(path, encoding="utf-8").read())
     found = []
@@ -101,8 +112,8 @@ def unfiltered_prints(path):
 
     def text_of(node):
         """True if node IS unfiltered text: .stdout/.stderr/.text, a .read(), a variable holding one, or such text
-        sliced, concatenated with +, put in an f-string, or with a str method called on it. A function's result
-        (re.search(..., page.text)) isn't."""
+        sliced, combined with a binary operator, put in an f-string, or with one of the nine methods below called on
+        it. A function's result (re.search(..., page.text)) isn't."""
         if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr", "text"):
             return True
         if isinstance(node, ast.Name):
