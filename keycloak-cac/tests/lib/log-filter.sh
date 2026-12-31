@@ -58,13 +58,13 @@ FIX
 docker run --rm "$IMG" sh -c 'cat /f'
 x=$(docker run --rm "$IMG" ls); echo "x: $x"
 docker run --rm "$IMG" true >/dev/null 2>&1
-docker run --rm "$IMG" cat /f | filter_log_lines
+docker run --rm "$IMG" cat /f 2>&1 | filter_log_lines
 docker run --rm "$IMG" \
-  cat /f | filter_log_lines
+  cat /f 2>&1 | filter_log_lines
 docker run --rm "$IMG" \
   cat /f
 S=$(docker run --rm "$IMG" -c 'for f in x; do
-  echo "$f"; done' | sort)
+  echo "$f"; done' 2>&1 | sort)
 echo "S: $S"
 s=$(docker logs "$N" 2>&1)
 bad "a: $(printf '%s\n' "${s::90}" | filter_log_lines)"
@@ -73,7 +73,7 @@ bad "c: $(printf '%.90s\n' "$s" | filter_log_lines)"
 c=${s:0:90}; bad "d: $(printf '%s\n' "$c" | filter_log_lines)"
 bad "e: $(printf '%s\n' "$s" | filter_log_lines)"
 T2=$(docker run --rm "$IMG" -c 'for f in x; do
-  echo "$f"; done' | sort)
+  echo "$f"; done' 2>&1 | sort)
 echo "T2: $(printf '%s\n' "$T2" | filter_log_lines)"
 docker run -d --name x "$IMG"
 docker run --rm "$IMG" cat /f > "$T/f" 2>&1

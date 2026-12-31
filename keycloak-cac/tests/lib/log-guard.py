@@ -13,9 +13,10 @@ A log read or a run that is not captured is judged as printed directly; an exec 
 command's own output, which these scripts redirect or which is empty, and is not judged. A redirect makes output
 quiet only when both streams go to /dev/null or to a file under $T: &> X, > X 2>&1 (in that order), or > X 2> Y. A
 redirect of one stream alone leaves the other printed (docker logs replays the container's stderr; an attached docker
-run passes it through). Not judged: a pipeline ending in a test or a count (| grep -q, | grep -c, | wc -l,
-| ready_before_refresh) counts as quiet whatever its stderr does; and the stderr of a run or log read whose stdout is
-piped or captured isn't judged. Whether a function's docker exec reads container text is decided by its stdout alone. A command continued
+run passes it through). A log read or a run (not a detached one) is also named when nothing says where its stderr goes
+before its first pipe: 2>&1, 2> to /dev/null or a file under $T, or &>. So the stderr of one whose stdout goes into a
+test, a count, the filter or a capture is judged too. Whether a function's docker exec reads container text is decided
+by its stdout alone. A command continued
 with a trailing backslash, and a capture whose $( ) spans several lines, are read as one line, numbered by its first.
 Text that is cut before it is filtered counts as not filtered: the cut can remove a line's credential word and keep the
 value before it. filter_then_cut filters, then cuts. The cuts it lists: `cut` with -c as its first option; `head` with
@@ -33,6 +34,7 @@ def filtered(t):
     i = min([t.find(f) for f in FILTERS if f in t], default=-1)
     return i >= 0 and not CUT.search(t[:i])
 QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|(?<![0-9])(?:&>\s*%s|1?>\s*%s\s+2>&1|1?>\s*%s\s+2>\s*%s)' % ((r'(?:/dev/null|"?\$T\b\S*)',) * 4))   # both streams sent away
+STDERR = re.compile(r'2>&1|(?<![0-9])2>\s*(?:/dev/null|"?\$T\b)|&>')   # where a log read's or a run's stderr goes
 def subs(s):
     """(start, end, body) of every $( ) in s, innermost included; end is the index of its closing paren"""
     out, stack, i = [], [], 0
@@ -104,6 +106,9 @@ def check_file(path):
             if m.group(2) in raw: raw.add(m.group(1)); cut.add(m.group(1))
         for m in SRC.finditer(s):
             enc = enclosing(sl, m.start())
+            if LOGS.match(s, m.start()) or RUN.match(s, m.start()):
+                seg = re.split(r'(?<!\|)\|(?!\|)|&&|\|\||;|\)|\}', re.sub(r"'[^']*'|\$\{[^}]*\}", "w", s[m.start():]))[0]
+                if not STDERR.search(seg): bad.append(n); continue                    # its stderr reaches the log unfiltered
             if not (LOGS.match(s, m.start()) or RUN.match(s, m.start())) and not enc: continue   # an exec not captured: not judged
             if s.startswith('$(', m.start()): enc = enclosing(sl, m.start() + 1)          # $(fn): judged by where it sits
             if not enc:
