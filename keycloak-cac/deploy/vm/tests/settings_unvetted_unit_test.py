@@ -33,7 +33,7 @@ def run():
 MEMBERS[:] = [{"id": "u-1", "username": "hand.added"}]; ALLOW.clear()
 got = run()
 check("a settings-group member with no allowlist entry is reported, naming the account and the group",
-      len(got) == 1 and "STIG-ADMIN-SETTINGS-UNVETTED" in got[0] and "hand.added" in got[0] and SET in got[0], got)
+      len(got) == 1 and ("STIG-ADMIN-SETTINGS-UNVETTED user=hand.added group=%s" % SET) in got[0], got)
 # a vetted user manager whose entry records the user-manager group but not the settings group
 ALLOW.update({"u-1": {"username": "hand.added", "roles": [UM]}})
 got = run()
