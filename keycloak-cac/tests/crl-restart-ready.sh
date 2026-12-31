@@ -64,15 +64,18 @@ docker network create "$NET" >/dev/null
 docker volume create "$VOL" >/dev/null
 docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'chown 1000:1000 /c && chmod 0750 /c'
 docker run -d --name "$N-db" --network "$NET" -e POSTGRES_DB=keycloak -e POSTGRES_USER=keycloak -e POSTGRES_PASSWORD=crl-restart-db-password docker.io/library/postgres:17 >/dev/null
-mirror() { # start the slow mirror (${1:-2} s per file)
+mirror() { # start the slow mirror (${1:-2} s per file); ${2}: a CRL whose requests wait while the mirror holds .hold
   docker rm -f "$N-mirror" >/dev/null 2>&1 || true
   docker run -d --name "$N-mirror" --network "$NET" -v "$T/mirror:/srv:ro" --entrypoint python3 docker.io/library/python:3.12-slim -c '
-import http.server, sys, time
-DELAY = float(sys.argv[1])
+import http.server, os, sys, time
+DELAY, HOLD = float(sys.argv[1]), sys.argv[2]
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(s, *a, **k): super().__init__(*a, directory="/srv", **k)
-    def do_GET(s): time.sleep(DELAY); super().do_GET()
-http.server.ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()' "${1:-2}" >/dev/null
+    def do_GET(s):
+        time.sleep(DELAY)
+        while HOLD and s.path == "/" + HOLD and os.path.exists("/srv/.hold"): time.sleep(0.5)
+        super().do_GET()
+http.server.ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()' "${1:-2}" "${2:-}" >/dev/null
 }
 mirror
 for i in $(seq 1 30); do docker exec "$N-db" pg_isready -U keycloak >/dev/null 2>&1 && break; sleep 2; done
@@ -200,21 +203,40 @@ docker restart "$N" >/dev/null
 watch 20
 check "empty cache, source down: NOT healthy" "$([ -z "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:120}" | filter_log_lines)"
 check "empty cache, source down: health names the missing CRLs" "$(grep -q "CRLs not installed" <<<"$LAST" && echo 1 || echo 0)"
-mirror
+# The source comes back without the first CRL the container fetches (EARLY), so a full pass ends "1 failed" with every
+# other CRL installed. Then EARLY returns and the last one (HOLD) is held: the next pass installs EARLY first - the
+# container turns ready mid-pass - and waits on HOLD before that pass writes the cache. Step 4 then deletes from the
+# cache while that write is still to come: the order the restart must survive (a write landing after the delete).
+EARLY=$(grep -vx DODIDCA_70.crl "$T/names.txt" | head -1); HOLD=$(grep -vx DODIDCA_70.crl "$T/names.txt" | tail -1)
+mkdir -p "$T/aside"; mv "$T/mirror/$EARLY" "$T/aside/"
+S3=$(date -u +%FT%TZ); mirror 2 "$HOLD"
+for i in $(seq 1 150); do docker logs --since "$S3" "$N" 2>&1 | grep -Eq "CRLs refreshed: [0-9]+ replaced, [0-9]+ unchanged, 1 failed" && break; sleep 2; done
+touch "$T/mirror/.hold"; mv "$T/aside/$EARLY" "$T/mirror/"
 watch 300
 check "source back: healthy after the retry" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "${LAST:0:120}" | filter_log_lines)"
 check "source back: every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
 check "STIG-CRL-INCOMPLETE logged while CRLs were missing" "$(docker logs "$N" 2>&1 | grep -c STIG-CRL-INCOMPLETE | grep -qv '^0$' && echo 1 || echo 0)"
 
-# 4. DODIDCA_70.crl permanently unavailable (gone from the source and the cache)
+# 4. DODIDCA_70.crl permanently unavailable (gone from the source and the cache). The container is stopped BEFORE the
+# cache is changed: a running container writes its installed CRLs back to the cache at the end of every refresh pass,
+# so a delete it can still overwrite proves nothing. docker stop + start is the restart docker restart performs.
+docker stop "$N" >/dev/null
 rm -f "$T/mirror/DODIDCA_70.crl"
-docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl'
-docker restart "$N" >/dev/null; S0=$(date +%s); early=""
+docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl'; RM=$(date +%s)
+# release the held pass. The container is stopped, so that pass died with it and the container can't write the cache; the wait
+# below ends at once (it would wait up to 60 s for the write if the container were still running)
+C0=$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true); rm -f "$T/mirror/.hold"
+for i in $(seq 1 30); do docker inspect -f '{{.State.Running}}' "$N" 2>/dev/null | grep -q true || break
+  [ "$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true)" -gt "$C0" ] && break; sleep 2; done
+docker start "$N" >/dev/null; S0=$(date +%s); early=""
 for i in $(seq 1 40); do s=$(sample); case "$s" in "1 "*DODIDCA_70.crl*) early="$s"; break;; esac; sleep 2; done
 check "one CRL unavailable: not ready within the grace, naming it" "$([ -n "$early" ] && echo 1 || echo 0)" "$(printf '%s\n' "${early:0:120}" | filter_log_lines)"
 watch 300; S1=$(date +%s)
 check "one CRL unavailable: ready DEGRADED after the ${GRACE}s grace (not out of service)" \
   "$([ -n "$READY_AT" ] && [ $((S1 - S0)) -ge $((GRACE - 15)) ] && grep -q "ready DEGRADED: 1 of $EXPECTED CRLs not installed: DODIDCA_70.crl" <<<"$LAST" && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "${LAST:0:110}" | filter_log_lines)"
+[ "${res[-1]}" = 1 ] || { # what that check saw: the cache file's time against the delete, and step 3's refresh and cache lines
+  echo "one CRL unavailable: deleted at $RM; DODIDCA_70.crl in the cache now: $(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'stat -c %Y /c/DODIDCA_70.crl 2>/dev/null || echo absent')"
+  docker logs --timestamps --since "$S3" "$N" 2>&1 | grep -E "CRLs refreshed:|CRL cache /crl-cache:" | cut -c1-160 | filter_log_lines || true; }
 n70=$(docker logs "$N" 2>&1 | grep STIG-CRL-INCOMPLETE | grep -c DODIDCA_70.crl || true)
 check "... and keeps naming it while it retries (STIG-CRL-INCOMPLETE ... DODIDCA_70.crl)" "$([ "${n70:-0}" -gt 0 ] && echo 1 || echo 0)" "$n70 lines"
 cards=$(try_cards)
