@@ -1417,10 +1417,15 @@ class Checker:
         return self.results
 
     def check_idp_mfa_trust(self):
-        """Where a post-broker flow lets an identity provider's own MFA stand for an administrator's second factor
-        (conditional-stig-idp-mfa-unproven): it must sit in a CONDITIONAL sub-flow AFTER the administrator condition,
-        which still requires stig-admin-second-factor-required and the OTP form, and name only its own provider and
-        well-formed tenant ids accepting amr "mfa". Not used anywhere: na."""
+        """Where a post-broker flow lets an identity provider's own MFA stand for the second factor
+        (conditional-stig-idp-mfa-unproven): it must be REQUIRED in a CONDITIONAL sub-flow that still requires the OTP
+        form and refuses an administrator with no enrolled factor, in either shape -
+          - administrators only: the condition AFTER a REQUIRED administrator condition, beside a REQUIRED
+            stig-admin-second-factor-required and auth-otp-form;
+          - every sign-in: beside a nested sub-flow (CONDITIONAL or REQUIRED) holding a REQUIRED administrator
+            condition and a REQUIRED stig-admin-second-factor-required, placed BEFORE a REQUIRED auth-otp-form (so an
+            administrator with none is refused before the form could enrol one);
+        and name only its own provider and well-formed tenant ids accepting amr "mfa". Not used anywhere: na."""
         found, bad = [], []
         for idp in self.kc.api("GET", "/realms/%s/identity-provider/instances" % q(self.realm)) or []:
             f = idp.get("postBrokerLoginFlowAlias")
@@ -1433,23 +1438,38 @@ class Checker:
                 amr = [t for t in re.split(r"##|[,\s]+", c.get("stig.idp-mfa.accept-amr", "mfa") or "") if t]
                 acr = [t for t in re.split(r"##|[,\s]+", c.get("stig.idp-mfa.accept-acr") or "") if t]
                 # the sibling executions of this condition (same parent sub-flow: same level, contiguous)
-                lvl, sib, j = e.get("level"), [], i
+                lvl, sib, nested, j = e.get("level"), [], [], i
                 while j > 0 and ex[j - 1].get("level", 0) >= lvl:
                     j -= 1
                 while j < len(ex) and ex[j].get("level", 0) >= lvl:
                     if ex[j].get("level") == lvl:
                         sib.append((ex[j].get("providerId"), ex[j].get("requirement")))
+                        if ex[j].get("authenticationFlow"):          # a nested sub-flow: its own executions
+                            k, own = j + 1, []
+                            while k < len(ex) and ex[k].get("level", 0) > lvl:
+                                if ex[k].get("level") == lvl + 1:
+                                    own.append((ex[k].get("providerId"), ex[k].get("requirement")))
+                                k += 1
+                            nested.append((len(sib) - 1, ex[j].get("requirement"), own))
                     j += 1
                 parent = next((x for x in reversed(ex[:i]) if x.get("level", 0) == lvl - 1), None)
                 provs = [p_ for p_, _ in sib]
                 why = []
                 if not parent or parent.get("requirement") != "CONDITIONAL":
                     why.append("not inside a CONDITIONAL sub-flow")
-                if "conditional-stig-administrator" not in provs or provs.index("conditional-stig-administrator") > provs.index(IDP_MFA_COND) \
-                        or ("conditional-stig-administrator", "REQUIRED") not in sib:
-                    why.append("not after a REQUIRED conditional-stig-administrator")
-                if (ADMIN_GATE, "REQUIRED") not in sib or ("auth-otp-form", "REQUIRED") not in sib:
-                    why.append("the sub-flow no longer requires %s and auth-otp-form" % ADMIN_GATE)
+                admins_only = ("conditional-stig-administrator" in provs
+                               and provs.index("conditional-stig-administrator") < provs.index(IDP_MFA_COND)
+                               and ("conditional-stig-administrator", "REQUIRED") in sib
+                               and (ADMIN_GATE, "REQUIRED") in sib and ("auth-otp-form", "REQUIRED") in sib)
+                otp_at = [n for n, x in enumerate(sib) if x == ("auth-otp-form", "REQUIRED")]
+                every = bool(otp_at) and any(
+                    req in ("CONDITIONAL", "REQUIRED") and n < otp_at[0]
+                    and ("conditional-stig-administrator", "REQUIRED") in own and (ADMIN_GATE, "REQUIRED") in own
+                    for n, req, own in nested)
+                if not (admins_only or every):
+                    why.append("neither after a REQUIRED conditional-stig-administrator beside a REQUIRED %s and auth-otp-form, "
+                               "nor beside a nested sub-flow requiring conditional-stig-administrator and %s before a REQUIRED "
+                               "auth-otp-form" % (ADMIN_GATE, ADMIN_GATE))
                 if e.get("requirement") != "REQUIRED":
                     why.append("the condition is %s" % e.get("requirement"))
                 if (c.get("stig.idp-mfa.idp-alias") or "entra") != idp["alias"]:
@@ -1463,8 +1483,8 @@ class Checker:
         if not found:
             self.res("idp.admin_mfa_trust", "na", "no identity provider's MFA stands for an administrator's second factor")
         else:
-            self.res("idp.admin_mfa_trust", not bad, "a trusted tenant's MFA (that sign-in's validated ID token, amr) is an "
-                     "administrator's second factor after a brokered sign-in: %s%s" % (found, ("; problems: %s" % bad) if bad else ""))
+            self.res("idp.admin_mfa_trust", not bad, "a trusted tenant's MFA (that sign-in's validated ID token, amr) stands "
+                     "for the second factor after a brokered sign-in: %s%s" % (found, ("; problems: %s" % bad) if bad else ""))
 
     def check_flows(self):
         R, realm = self.R, self.realm
