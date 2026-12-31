@@ -5,6 +5,9 @@
 #   . keycloak-cac/tests/lib/log-filter.sh;  docker logs "$N" 2>&1 | tail -20 | filter_log_lines
 #   bash keycloak-cac/tests/lib/log-filter.sh --self-test      # no Docker
 filter_log_lines() { awk '{ if (tolower($0) ~ /token|secret|password|key=/) print "(withheld: names a credential)"; else print }'; }
+# filter_then_cut N (stdin -> stdout): the first N characters of the filtered text, for a short printout. Cutting first
+# could cut off a line's credential word and print the value before it.
+filter_then_cut() { local t; t=$(cat); printf '%s\n' "${t:0:$1}" | filter_log_lines; }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run, not sourced
   f=0; W="(withheld: names a credential)"
@@ -15,6 +18,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run,
   st "PASSWORD, any case, is withheld" "$(printf 'KC_DB_PASSWORD=x\n' | filter_log_lines)" "$W"
   st "key= is withheld" "$(printf 'api key=x\n' | filter_log_lines)" "$W"
   st "\"keys\" without = is printed as it is" "$(printf 'two keys here\n' | filter_log_lines)" "two keys here"
+  v="VALUE-0123456789-abcdefghijklmnopqrstuvwxyz is the client secret"
+  st "a value before its credential word, the word past the cut, isn't printed" "$(printf '%s\n' "$v" | filter_then_cut 40)" "$W"
+  st "only the naming line of several is withheld, then the text is cut" "$(printf 'ok\n%s\n' "$v" | filter_then_cut 40)" "$(printf 'ok\n%s' "$W")"
+  st "a long plain line is cut to N characters" "$(printf 'keycloak-cac: CRLs refreshed: 19 ok, 0 failed, 0 skipped\n' | filter_then_cut 40)" "keycloak-cac: CRLs refreshed: 19 ok, 0 f"
   # every place these tests let container text (logs, or a captured exec) reach the job's output - printed directly,
   # substituted into printed text, or captured and printed later - goes through the filter: lib/log-guard.py names each
   # one that does not
@@ -36,15 +43,20 @@ s=$(smp); LAST="$s"; r=${s%% *}; case "$s" in ok*) :;; esac; grep -q x <<<"$LAST
 check "y" "$([ "$r" = 0 ] && echo 1 || echo 0)" "${LAST:0:100}"
 h=$(docker exec "$N" cat /etc/x); bad "h: $h"; docker exec "$N" cat /f > "$T/f"
 check "z" "$([ -n "$s" ] && echo 1 || echo 0)" "$(printf '%s\n' "${s:0:100}" | filter_log_lines)"
+check "z" "$([ -n "$s" ] && echo 1 || echo 0)" "$(printf '%s\n' "$s" | filter_then_cut 100)"
+docker logs "$N" 2>&1 | grep x | cut -c1-90 | filter_log_lines
+docker logs "$N" 2>&1 | grep x | filter_log_lines | cut -c1-90
+bad "x: $(docker logs "$N" 2>&1 | cut -c1-90 | filter_log_lines)"
+bad "x: $(docker logs "$N" 2>&1 | filter_log_lines | cut -c1-90)"
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
-  st "the guard names direct, substituted and captured printouts (logs and exec), and nothing quiet or filtered" "$got" "./fixture.sh:1 ./fixture.sh:2 ./fixture.sh:4 ./fixture.sh:11 ./fixture.sh:12"
+  st "the guard names direct, substituted and captured printouts (logs and exec) and text cut before it's filtered, and nothing quiet or filtered" "$got" "./fixture.sh:1 ./fixture.sh:2 ./fixture.sh:4 ./fixture.sh:11 ./fixture.sh:12 ./fixture.sh:13 ./fixture.sh:15 ./fixture.sh:17"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
     out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
     st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
   fi
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 9"; exit 1; }
-  echo "PASS self-test: 9/9"; exit 0
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 12"; exit 1; }
+  echo "PASS self-test: 12/12"; exit 0
 fi

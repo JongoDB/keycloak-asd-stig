@@ -8,10 +8,18 @@ when it is
   - captured into a variable (or copied whole into another, X="$Y") whose value is later printed the same way.
 A log read that is not captured is judged as printed directly; an exec that is not captured prints that command's own
 output, which these scripts redirect or which is empty, and is not judged.
-Prints file:line for each one that does not pass through filter_log_lines."""
+Text that is cut before it is filtered (`cut -c`, `${VAR:0:N}`) counts as not filtered: the cut can remove a line's
+credential word and keep the value before it. filter_then_cut filters, then cuts.
+Prints file:line for each one that does not pass through filter_log_lines (or filter_then_cut)."""
 import re, sys, glob, os
 LOGS = re.compile(r'(?:\bdocker|\$ENGINE)\s+logs\b')
 EXEC = re.compile(r'(?:\bdocker|\$ENGINE)\s+exec\b')
+FILTERS = ("filter_log_lines", "filter_then_cut")
+CUT = re.compile(r'\bcut\s+-c|\$\{[A-Za-z_][A-Za-z0-9_]*:[0-9]')
+def filtered(t):
+    """t passes through a filter, and isn't cut before the filter reads it"""
+    i = min([t.find(f) for f in FILTERS if f in t], default=-1)
+    return i >= 0 and not CUT.search(t[:i])
 QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|>\s*/dev/null')
 def subs(s):
     """(start, end, body) of every $( ) in s, innermost included; end is the index of its closing paren"""
@@ -65,12 +73,12 @@ def check_file(path):
             if s.startswith('$(', m.start()): enc = enclosing(sl, m.start() + 1)          # $(fn): judged by where it sits
             if not enc:
                 rest = re.split(r'&&|\|\||;|\}', s[m.start():])[0]
-                if not QUIET.search(rest) and 'filter_log_lines' not in rest: bad.append(n)
+                if not QUIET.search(rest) and not filtered(rest): bad.append(n)
                 continue
             inner = enc[0]
             if re.search(r'\b[A-Za-z_][A-Za-z0-9_]*=\$\($', s[:inner[0] + 2]): continue      # a capture: judged where it is printed
             if any(quiet_sub(s, a, e, b) for a, e, b in enc): continue
-            if any('filter_log_lines' in b for a, e, b in enc): continue
+            if any(filtered(b) for a, e, b in enc): continue
             bad.append(n)
         for v in raw:
             for m in re.finditer(r'\$\{?%s\b' % v, s):
@@ -81,7 +89,7 @@ def check_file(path):
                 if re.match(r'\$\{?%s[^"]*"\s*\|\s*grep\s+-[a-zA-Z]*q' % v, s[m.start():]) : continue   # echo "$v" | grep -q
                 enc = enclosing(sl, m.start())
                 if any(quiet_sub(s, a, e, b) for a, e, b in enc): continue
-                if any('filter_log_lines' in b for a, e, b in enc): continue
+                if any(filtered(b) for a, e, b in enc): continue
                 bad.append(n)
     return sorted(set(bad))
 if __name__ == "__main__":
