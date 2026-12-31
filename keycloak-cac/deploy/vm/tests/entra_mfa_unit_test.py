@@ -218,9 +218,34 @@ PREV = [("conditional-stig-administrator", "REQUIRED", None), (M.IDP_MFA_COND, "
 check("the post-broker sub-flow is the one for every provider sign-in: %r" % EVERYONE, M.POST_BROKER_SUB == EVERYONE, M.POST_BROKER_SUB)
 
 # ---- migration, never weaker
-for name, sk in (("the previous shape (an administrators-only sub-flow)", PREV), ("the live shape before it (cua on a stored entra_amr)", LIVE),
-                 ("an older shape (conditional-user-role, no refusal)", OLDER)):
-    early = []; kc = base_realm(sk); bad = watched(kc, early)
+def partial(kind):
+    """An existing new sub-flow, still CONDITIONAL, that isn't complete: None = emptied (what a rollback with the
+    previous tool leaves); otherwise holding the condition and the OTP form with the nested sub-flow wrong in one way."""
+    def add(kc):
+        kc.add_exec(M.POST_BROKER, sub=EVERYONE, req="CONDITIONAL")
+        if kind is None:
+            return
+        kc.add_exec(EVERYONE, M.IDP_MFA_COND, "REQUIRED", cfg=M.idp_mfa_cfg("entra", [T1]))
+        if kind == "after the OTP form":
+            kc.add_exec(EVERYONE, "auth-otp-form", "REQUIRED"); kc.add_exec(EVERYONE, sub=ADMINS, req="CONDITIONAL")
+        else:
+            kc.add_exec(EVERYONE, sub=ADMINS, req="DISABLED" if kind == "DISABLED" else "CONDITIONAL"); kc.add_exec(EVERYONE, "auth-otp-form", "REQUIRED")
+        kc.add_exec(ADMINS, "conditional-stig-administrator", "REQUIRED")
+        if kind != "without the refusal":
+            kc.add_exec(ADMINS, "stig-admin-second-factor-required", "REQUIRED")
+    return add
+for name, sk, extra in (("the previous shape (an administrators-only sub-flow)", PREV, None),
+                        ("the live shape before it (cua on a stored entra_amr)", LIVE, None),
+                        ("an older shape (conditional-user-role, no refusal)", OLDER, None),
+                        ("the previous shape beside an emptied new sub-flow, still CONDITIONAL (what a rollback with the "
+                         "previous tool leaves)", PREV, partial(None)),
+                        ("the previous shape beside a new sub-flow whose nested sub-flow is after the OTP form", PREV, partial("after the OTP form")),
+                        ("the previous shape beside a new sub-flow whose nested sub-flow is DISABLED", PREV, partial("DISABLED")),
+                        ("the previous shape beside a new sub-flow whose nested sub-flow lacks the refusal", PREV, partial("without the refusal"))):
+    early = []; kc = base_realm(sk)
+    if extra:
+        extra(kc)
+    bad = watched(kc, early)
     r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
     check("migrate %s: ends in the current shape (the condition, the nested administrators' step, the OTP form)" % name,
           not isinstance(r, BaseException) and is_current(kc),
@@ -231,7 +256,8 @@ for name, sk in (("the previous shape (an administrators-only sub-flow)", PREV),
           not early, early[:1])
     check("... and the condition trusts exactly the given tenant, amr mfa, no acr",
           not isinstance(r, BaseException) and M.idp_mfa_drift(kc, "entra", [T1]) == [], quiet(M.idp_mfa_drift, kc, "entra", [T1])[0])
-    w0 = len(kc.writes); quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+    w0 = len(kc.writes); bad_rerun = watched(kc); quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+    check("... and a re-run never weakens it: after every write an administrator still meets a factor", not bad_rerun, bad_rerun[:1])
     check("... a re-run changes nothing structural (no execution added or deleted)",
           not isinstance(r, BaseException) and not any(m in ("DELETE",) or p.endswith("/execution") or p.endswith("/flow") for m, p in kc.writes[w0:]),
           kc.writes[w0:])
