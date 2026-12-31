@@ -102,8 +102,9 @@ def self_test():
        "the restart's start time couldn't be read (State.StartedAt)")
     st("with a start time and no refresh line after it, the detail is \"no refresh line in the log\"",
        startup_detail(lines, ts_ns(L("39.0", "x"))), "no refresh line in the log")
-    st("with a mark, the detail counts the STIG-CRL-MISSING lines after it", startup_detail(lines + [L("40.1", M), L("41.2", M)], ts_ns(L("38.0", "x"))),
-       "2 lines")
+    st("with a mark, the detail counts the STIG-CRL-MISSING lines after it, not every line after it",
+       startup_detail(lines + [L("40.1", M), L("40.7", "cac-pki: CRLs refreshed: 0 replaced, 19 unchanged"), L("41.2", M)],
+                      ts_ns(L("38.0", "x"))), "2 lines")
     print(("FAIL self-test: %d of 16" % f) if f else "PASS self-test: 16/16")
     return 1 if f else 0
 
