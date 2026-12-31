@@ -45,32 +45,36 @@ wait_for 2000-01-01T00:00:00Z "CRL list" || { docker logs "$N" 2>&1 | tail -20 |
 # restart: the data tmpfs is wiped, the realm (in PostgreSQL) already lists every CRL
 T0=$(date -u +%FT%TZ); docker restart "$N" >/dev/null
 wait_for "$T0" "CRLs refreshed" || { docker logs --since "$T0" "$N" 2>&1 | tail -20 | filter_log_lines; echo "FAIL no CRL refresh after restart"; exit 1; }
-T1=$(date -u +%FT%TZ); sleep 45
+sleep 45                 # the window and what follows it are told apart by the refresh line's own time (lib/log_window.py)
 L=/opt/keycloak/data/cac/lab
 for f in ca/root.crt users/doe.john.crt users/doe.john.key users/revoked.crt users/revoked.key; do docker exec "$N" cat "$L/$f" > "$T/cards/$(basename "$f")"; done
-python3 - "$ROOT/keycloak-asd-stig/scripts" "$T/cards" "$PORT" "$N" "$T0" "$T1" <<'PY'
+python3 - "$ROOT/keycloak-asd-stig/scripts" "$T/cards" "$PORT" "$N" "$T0" "$ROOT/keycloak-cac/tests/lib" <<'PY'
 import argparse, subprocess, sys
 sys.path.insert(0, sys.argv[1]); import e2e_check as E
-C, PORT, N, T0, T1 = sys.argv[2:7]
-logs = lambda since, until=None: (lambda r: r.stdout + r.stderr)(subprocess.run(["docker", "logs", "--since", since] + (["--until", until] if until else []) + [N], capture_output=True, text=True))
-window, after = logs(T0, T1), logs(T1)
+C, PORT, N, T0 = sys.argv[2:6]
+sys.path.insert(0, sys.argv[6]); from log_window import split_at_refresh
+# "after" is judged from the container's own first refresh line, by Docker's timestamps: a wall-clock mark taken by the
+# test would be cut to the second, and late by the poll
+tl = (lambda r: r.stdout + r.stderr)(subprocess.run(["docker", "logs", "--timestamps", "--since", T0, N], capture_output=True, text=True)).splitlines()
+w_l, a_l, at = split_at_refresh(tl)
+window, after = "\n".join(w_l), "\n".join(a_l)
 res = []
 def check(n, ok, d=""): res.append(bool(ok)); print("%s %-80s %s" % ("PASS" if ok else "FAIL", n, d), flush=True)
 check("the start-up window reports not-yet-installed CRLs as STIG-CRL-MISSING", "STIG-CRL-MISSING" in window, "%d lines" % window.count("STIG-CRL-MISSING"))
 check("... and never as STIG-CRL-UNREADABLE", "STIG-CRL-UNREADABLE" not in window + after, "%d lines" % (window + after).count("STIG-CRL-UNREADABLE"))
-check("once the CRLs are installed, nothing more is reported (45 s)", "STIG-CRL-MISSING" not in after, "%d lines" % after.count("STIG-CRL-MISSING"))
-# what that check saw, with Docker's own timestamps: post-T1 MISSING lines against T1, and every refresh since T0 with
-# its counts (a same-second line before T1, or a refresh with failures, look different here). Lines naming a token,
-# secret, password or key= are never printed.
+check("once the CRLs are installed, nothing more is reported (45 s)", at is not None and "STIG-CRL-MISSING" not in after,
+      "%d lines" % after.count("STIG-CRL-MISSING") if at is not None else "no refresh line in the log")
+# what that check saw: the MISSING lines after the first refresh, and every refresh since T0 with its counts (a refresh
+# with failures looks different here). Lines naming a token, secret, password or key= are never printed.
 import re
-tlogs = lambda since: (lambda r: r.stdout + r.stderr)(subprocess.run(["docker", "logs", "--timestamps", "--since", since, N], capture_output=True, text=True))
 safe = lambda l: not re.search(r"(?i)token|secret|password|key=", l)
-late = [l for l in tlogs(T1).splitlines() if "STIG-CRL-MISSING" in l]
-refreshes = [l for l in tlogs(T0).splitlines() if "CRLs refreshed:" in l]
-print("info  T0=%s T1=%s: %d refresh line(s) since T0, %d STIG-CRL-MISSING line(s) since T1" % (T0, T1, len(refreshes), len(late)), flush=True)
+late = [l for l in a_l if "STIG-CRL-MISSING" in l]
+refreshes = [l for l in tl if "CRLs refreshed:" in l]
+print("info  T0=%s first refresh=%s: %d refresh line(s) since T0, %d STIG-CRL-MISSING line(s) after the first" % (
+    T0, ("%d.%09dZ (epoch)" % divmod(at, 10**9)) if at is not None else "none", len(refreshes), len(late)), flush=True)
 if not res[-1]:
     for l in refreshes: print("info    refresh: %s" % (l[:300] if safe(l) else "(withheld: names a credential)"), flush=True)
-    for l in late: print("info    after T1: %s" % (l[:300] if safe(l) else "(withheld: names a credential)"), flush=True)
+    for l in late: print("info    after the refresh: %s" % (l[:300] if safe(l) else "(withheld: names a credential)"), flush=True)
 check("CRL coverage complete after the refresh", "every trusted issuing CA and its root has a CRL" in window + after)
 BASE = "https://localhost:%s" % PORT; RED = BASE + "/realms/dod-cac/account/"
 fl = E.Flow(argparse.Namespace(url=BASE, realm="dod-cac", client="account-console", redirect=RED, admin_url=None, client_secret=None, cacert=C + "/root.crt"))
