@@ -65,12 +65,15 @@ def run_checked(cmd, **kw):
 
 
 def unfiltered_prints(path):
-    """Line numbers in run_e2e.py where:
-      - a subprocess.run or subprocess.Popen doesn't capture its output (no capture_output, stdout or stderr), except a
-        docker run -d, which prints only the new container's id;
+    """Line numbers in run_e2e.py where one of exactly these forms occurs (any other assignment, print, source or
+    spelling isn't followed or judged):
+      - a subprocess.run or subprocess.Popen doesn't capture its output: neither capture_output nor both stdout= and
+        stderr= (a stream sent to one of them alone leaves the other printed), except a docker run -d, which prints only
+        the new container's id when it succeeds;
       - print() or a raise is given a process's stdout/stderr, a file's .read(), or a response's .text without
-        filter_log_lines() around it, directly or through a variable assigned from one (followed through plain
-        assignments, slices, joins and str methods, not through other function calls, attributes or containers);
+        filter_log_lines() around it, directly or through a variable that a plain `name = value` assigned from one, the
+        value being such text, a variable already followed, or one of these sliced, concatenated with +, put in an
+        f-string, or with a str method called on it;
       - a filter is given text that was already cut;
       - text is read in a way that turns a lone \\r into \\n before the filter sees it: a file's .read() inside a print,
         or a capture with text= or universal_newlines= set to anything but False or None, or with encoding= or errors=.
@@ -98,7 +101,8 @@ def unfiltered_prints(path):
 
     def text_of(node):
         """True if node IS unfiltered text: .stdout/.stderr/.text, a .read(), a variable holding one, or such text
-        sliced, joined or with a str method applied. A function's result (re.search(..., page.text)) isn't."""
+        sliced, concatenated with +, put in an f-string, or with a str method called on it. A function's result
+        (re.search(..., page.text)) isn't."""
         if isinstance(node, ast.Attribute) and node.attr in ("stdout", "stderr", "text"):
             return True
         if isinstance(node, ast.Name):
@@ -127,7 +131,8 @@ def unfiltered_prints(path):
         if not isinstance(n, ast.Call):
             continue
         if isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess" \
-                and n.func.attr in ("run", "Popen") and not ({"capture_output", "stdout", "stderr"} & {k.arg for k in n.keywords}):
+                and n.func.attr in ("run", "Popen") and not ("capture_output" in {k.arg for k in n.keywords}
+                                                          or {"stdout", "stderr"} <= {k.arg for k in n.keywords}):
             words = [e.value for e in n.args[0].elts if isinstance(e, ast.Constant)] if n.args and isinstance(n.args[0], ast.List) else []
             if words[:3] != ["docker", "run", "-d"]:
                 found.append(n.lineno)      # its output goes straight to the log
@@ -237,7 +242,7 @@ def self_test():
         'print(resp.text)\n'                                                                         # 14
         'subprocess.run(["go", "build"], check=True)\n'                                              # 15
         'subprocess.run(["docker", "run", "-d", "x"], check=True)\n'
-        'subprocess.run(["t"], stdout=subprocess.DEVNULL)\n'
+        'subprocess.run(["t"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n'
         'subprocess.Popen(["t"])\n'                                                                  # 18
         'raise RuntimeError(filter_log_lines(resp.text)[:300])\n'
         'm = re.search("x", resp.text)\n'
