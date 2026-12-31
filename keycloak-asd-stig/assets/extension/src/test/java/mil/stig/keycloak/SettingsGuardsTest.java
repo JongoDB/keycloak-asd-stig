@@ -63,6 +63,37 @@ public final class SettingsGuardsTest {
         t("claimVersion: the same version in another realm is its own claim",
                 AccountsPolicy.claimVersion(store, "realm-2", "email-domains", "v1"), true);
 
+        // claimVersionUntilRollback over the same fake store and a fake transaction manager: a rollback runs what was
+        // registered, a commit discards it
+        Set<String> held2 = new HashSet<>();
+        java.util.function.BiPredicate<String, Integer> store2 = (k, s) -> held2.add(k);
+        List<String> removed = new ArrayList<>();
+        java.util.function.Consumer<String> remove = k -> { removed.add(k); held2.remove(k); };
+        List<Runnable> tx = new ArrayList<>();                     // the open transaction's rollback work
+        java.util.function.Consumer<Runnable> onRollback = tx::add;
+        Runnable rollback = () -> { List<Runnable> w = new ArrayList<>(tx); tx.clear(); w.forEach(Runnable::run); };
+        Runnable commit = tx::clear;
+
+        t("claimVersionUntilRollback: the first write of a version gets it",
+                AccountsPolicy.claimVersionUntilRollback(store2, remove, onRollback, "realm-1", "email-domains", "v1"), true);
+        t("claimVersionUntilRollback: before the transaction ends, the same version is still refused",
+                AccountsPolicy.claimVersionUntilRollback(store2, remove, onRollback, "realm-1", "email-domains", "v1"), false);
+        rollback.run();
+        t("claimVersionUntilRollback: after a ROLLBACK, the claimed key is released (exactly that key)",
+                removed, List.of("stig-accounts-setting:realm-1:email-domains:v1"));
+        t("claimVersionUntilRollback: ... so a retry of that version gets it",
+                AccountsPolicy.claimVersionUntilRollback(store2, remove, onRollback, "realm-1", "email-domains", "v1"), true);
+        commit.run();
+        removed.clear();
+        t("claimVersionUntilRollback: after a COMMIT, the same version stays refused (the claim is kept)",
+                AccountsPolicy.claimVersionUntilRollback(store2, remove, onRollback, "realm-1", "email-domains", "v1"), false);
+        rollback.run();                                             // the refused request's own transaction rolls back
+        t("claimVersionUntilRollback: a refused claim's rollback releases nothing (never another writer's claim)",
+                removed, List.of());
+        t("claimVersionUntilRollback: ... and the committed claim still refuses",
+                AccountsPolicy.claimVersionUntilRollback(store2, remove, onRollback, "realm-1", "email-domains", "v1"), false);
+        tx.clear();
+
         System.out.printf("SettingsGuardsTest: %d/%d passed%n", run - failed, run);
         if (failed > 0) System.exit(1);
     }

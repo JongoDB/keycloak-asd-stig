@@ -22,6 +22,9 @@ public final class CreateGroupTest {
                 x != null && x.contains("/roles"), x);
         x = r(List.of("roles", "team", "sub"), false, true);
         t("a group nested anywhere under /roles is refused, as in the /roles tree", x != null && x.contains("/roles"), x);
+        x = r(List.of("roles", "x"), false, false);
+        t("a /roles group the caller does not manage is refused for the /roles reason (checked first, so the log says why)",
+                x != null && x.contains("/roles"), x);
         x = r(List.of("app-a", "class-1"), false, true);
         t("an application's group the caller manages is allowed", x == null, x);
         x = r(List.of("roles-x", "class-1"), false, true);
