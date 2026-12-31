@@ -35,20 +35,31 @@ def tail_filtered(text, n):
     return t
 
 
+def _text(b):
+    # bytes decoded without newline translation (a text-mode read turns a lone \r into \n, splitting a line before
+    # filter_log_lines sees it), and without failing on bytes that aren't UTF-8
+    return (b or b"").decode("utf-8", "replace")
+
+
 def read_log(path):
-    """A log file's text, for printing."""
-    with open(path) as f:
-        return f.read()
+    """A log file's text, for printing: every line kept whole."""
+    with open(path, "rb") as f:
+        return _text(f.read())
 
 
 def run_captured(cmd, **kw):
-    """subprocess.run with stdout and stderr captured as text, for printing."""
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    """subprocess.run with stdout and stderr captured, decoded as read_log() decodes a file."""
+    r = subprocess.run(cmd, capture_output=True, **kw)
+    r.stdout, r.stderr = _text(r.stdout), _text(r.stderr)
+    return r
 
 
 def unfiltered_prints(path):
-    """Line numbers in run_e2e.py where a `docker logs` call isn't captured, or where print() is given a process's
-    stdout/stderr or a file's contents without filter_log_lines() around them."""
+    """Line numbers in run_e2e.py where a `docker logs` call isn't captured, where print() is given a process's
+    stdout/stderr or a file's contents without filter_log_lines() around them, where a filter is given text that was
+    already cut, and where text is read in a way that turns a lone \\r into \\n before the filter sees it (a file's
+    .read() reaching a print, or a capture with text=True or universal_newlines=True): read_log() and run_captured()
+    keep a line whole."""
     tree = ast.parse(open(path, encoding="utf-8").read())
     found = []
 
@@ -75,8 +86,12 @@ def unfiltered_prints(path):
                 found.append(n.lineno)
         if name(n.func) == "print" and any(unwrapped(a) for a in n.args):
             found.append(n.lineno)
-        if name(n.func) == "filter_log_lines" and any(isinstance(x, ast.Subscript) for a in n.args for x in ast.walk(a)):
+        if name(n.func) in ("filter_log_lines", "tail_filtered") and n.args and any(isinstance(x, ast.Subscript) for x in ast.walk(n.args[0])):
             found.append(n.lineno)          # cut before it is filtered: a cut inside a line hides its credential word
+        if name(n.func) == "print" and any(isinstance(x, ast.Call) and name(x.func) == "read" for a in n.args for x in ast.walk(a)):
+            found.append(n.lineno)          # a text-mode read turns a lone \r into \n: use read_log()
+        if any(k.arg in ("text", "universal_newlines") and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
+            found.append(n.lineno)          # a capture that turns a lone \r into \n: use run_captured()
     return sorted(set(found))
 
 
@@ -141,11 +156,12 @@ def self_test():
         'print(tail_filtered(read_log("x")[-6000:], 3000))\n'                                         # 14: cut first
         'print(tail_filtered(read_log("x"), 3000))\n'
         'subprocess.run(["t"], capture_output=True, universal_newlines=True)\n'                       # 16: \\r -> \\n
+        'run_captured(["t"], text=True)\n'                                                            # 17: \\r -> \\n
     )
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
         t.write(fx)
     try:
-        st("the guard names an uncaptured docker logs, unfiltered prints, cut-first filters and newline-translating reads, and nothing else", unfiltered_prints(t.name), [2, 3, 4, 7, 8, 10, 11, 14, 16])
+        st("the guard names an uncaptured docker logs, unfiltered prints, cut-first filters and newline-translating reads, and nothing else", unfiltered_prints(t.name), [2, 3, 4, 7, 8, 10, 11, 14, 16, 17])
     finally:
         os.unlink(t.name)
     print(("FAIL self-test: %d of 15" % f) if f else "PASS self-test: 15/15")

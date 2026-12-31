@@ -49,7 +49,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from log_filter import filter_log_lines, tail_filtered  # noqa: E402  printed container, tool and app output names no credential
+from log_filter import filter_log_lines, read_log, run_captured, tail_filtered  # noqa: E402  printed container, tool and app output names no credential
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(os.path.dirname(HERE))
@@ -145,7 +145,7 @@ def start_keycloak(work, password):
                     "--https-certificate-file=/certs/tls.crt", "--https-certificate-key-file=/certs/tls.key"],
                    check=True, capture_output=True)
     if not wait_http(KC + "/realms/master/.well-known/openid-configuration", verify=cert):
-        r = subprocess.run(["docker", "logs", "--tail", "60", CONTAINER], capture_output=True, text=True)
+        r = run_captured(["docker", "logs", "--tail", "60", CONTAINER])
         print(filter_log_lines(r.stdout + r.stderr), end="")
         sys.exit("keycloak did not start")
     return cert
@@ -185,9 +185,8 @@ class Operator:
         path = os.path.join(self.dir, "request-%s.json" % secrets.token_hex(4))
         with open(path, "w") as f:
             json.dump(req, f)
-        return subprocess.run([sys.executable, KCSTIG, "add-client", path, "--profile", self.profile,
-                               "--clients-dir", self.clients] + list(extra),
-                              capture_output=True, text=True, env=self.env, timeout=120)
+        return run_captured([sys.executable, KCSTIG, "add-client", path, "--profile", self.profile,
+                             "--clients-dir", self.clients] + list(extra), env=self.env, timeout=120)
 
 
 def dev_request(cid, base, auth):
@@ -354,8 +353,8 @@ def operator_checks(adm, op):
         json.dump({"client_id": "realm-management", "redirect_uris": ["https://x.example.test/cb"]}, f)
     r = op.add_client(dict(dev_request("new-app", base, "client-jwt")), "--allow-dev")
     check(r.returncode != 0 and "reserved" in r.stderr + r.stdout, "a clients.d file overriding a reserved id stops add-client")
-    r = subprocess.run([sys.executable, KCSTIG, "apply", "--profile", op.profile, "--clients-dir", op.clients],
-                       capture_output=True, text=True, env=op.env, timeout=120)
+    r = run_captured([sys.executable, KCSTIG, "apply", "--profile", op.profile, "--clients-dir", op.clients],
+                     env=op.env, timeout=120)
     check(r.returncode != 0 and "reserved" in r.stderr + r.stdout, "... and stops kcstig.py apply")
     os.unlink(evil)
     r = op.add_client(dict(dev_request("dev-only-app", base, "client-jwt")))
@@ -419,8 +418,8 @@ def apply_bypass_checks(adm, op):
         json.dump({"keycloak": {"url": KC}, "realm": {"name": REALM}, "clients": [owned]}, f)
     with open(os.path.join(cdir, "owned-app.json"), "w") as f:
         json.dump(dict(owned, owner="team-alpha"), f)
-    r = subprocess.run([sys.executable, KCSTIG, "render", "--profile", prof, "--clients-dir", cdir, "--out", d],
-                       capture_output=True, text=True, timeout=60)
+    r = run_captured([sys.executable, KCSTIG, "render", "--profile", prof, "--clients-dir", cdir, "--out", d],
+                     timeout=60)
     check(r.returncode != 0 and "defined twice" in r.stderr + r.stdout, "load_profile refuses a client_id defined twice")
     os.unlink(os.path.join(cdir, "owned-app.json"))
     # owner keys outside clients.d/<client_id>.json are ignored (with a warning)
@@ -608,8 +607,8 @@ def run_app(name, auth, adm, op, users, ca, work):
         proc.wait(10)
         log.close()
         if FAILS or os.environ.get("E2E_SHOW_LOG"):
-            with open(os.path.join(work, cid + ".log")) as f:
-                print("  --- app log (%s) ---\n  " % tag + tail_filtered(f.read(), 3000).replace("\n", "\n  "))
+            print("  --- app log (%s) ---\n  " % tag
+                  + tail_filtered(read_log(os.path.join(work, cid + ".log")), 3000).replace("\n", "\n  "))
 
 
 def main():
