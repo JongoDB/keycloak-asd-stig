@@ -54,6 +54,12 @@ def run_captured(cmd, **kw):
     return r
 
 
+def run_checked(cmd, **kw):
+    """run_captured(), for a step that must succeed: on a non-zero exit, its output is printed filtered and the run stops
+    with CalledProcessError, as check=True would."""
+    return run_captured(cmd, **kw)
+
+
 def unfiltered_prints(path):
     """Line numbers in run_e2e.py where a `docker logs` call isn't captured, where print() is given a process's
     stdout/stderr or a file's contents without filter_log_lines() around them, where a filter is given text that was
@@ -164,7 +170,48 @@ def self_test():
         st("the guard names an uncaptured docker logs, unfiltered prints, cut-first filters and newline-translating reads, and nothing else", unfiltered_prints(t.name), [2, 3, 4, 7, 8, 10, 11, 14, 16, 17])
     finally:
         os.unlink(t.name)
-    print(("FAIL self-test: %d of 15" % f) if f else "PASS self-test: 15/15")
+    # ... and the forms it doesn't know yet: a text-mode capture written any other way, a read or a capture followed
+    # through a variable to a print or a raise, a response's text, and a run whose output isn't captured
+    fx2 = (
+        'import subprocess\n'
+        'subprocess.run(["t"], capture_output=True, universal_newlines=1)\n'                          # 2
+        'run_captured(["t"], encoding="utf-8")\n'                                                     # 3
+        'run_captured(["t"], errors="replace")\n'                                                     # 4
+        'run_captured(["t"], text=1)\n'                                                               # 5
+        'run_captured(["t"], text=False)\n'
+        'x = open("x").read()\n'
+        'print(x)\n'                                                                                 # 8
+        'r = run_captured(["t"]); out = r.stdout\n'
+        'print("out: " + out)\n'                                                                     # 10
+        'print(filter_log_lines(out))\n'
+        'raise RuntimeError("bad %s" % r.stderr)\n'                                                  # 12
+        'raise RuntimeError("HTTP %s %s" % (resp.status_code, resp.text[:300]))\n'                   # 13
+        'print(resp.text)\n'                                                                         # 14
+        'subprocess.run(["go", "build"], check=True)\n'                                              # 15
+        'subprocess.run(["docker", "run", "-d", "x"], check=True)\n'
+        'subprocess.run(["t"], stdout=subprocess.DEVNULL)\n'
+        'subprocess.Popen(["t"])\n'                                                                  # 18
+        'raise RuntimeError(filter_log_lines(resp.text)[:300])\n'
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as t:
+        t.write(fx2)
+    try:
+        st("the guard names other text-mode captures, reads and captures reaching a print or raise through a variable, "
+           "a response's text, and uncaptured runs, and nothing filtered, -d or sent to DEVNULL", unfiltered_prints(t.name),
+           [2, 3, 4, 5, 8, 10, 12, 13, 14, 15, 18])
+    finally:
+        os.unlink(t.name)
+    # a step that must succeed: a failure stops the run, and its output is printed only filtered
+    import contextlib, io
+    out, got = io.StringIO(), None
+    with contextlib.redirect_stdout(out):
+        try:
+            run_checked([sys.executable, "-I", "-c", "import sys; print('client_secret=VALUE'); sys.exit(3)"])
+        except subprocess.CalledProcessError as e:
+            got = e.returncode
+    st("run_checked: a failing step stops the run (CalledProcessError, its exit status) and prints its output filtered",
+       (got, "VALUE" in out.getvalue(), WITHHELD in out.getvalue()), (3, False, True))
+    print(("FAIL self-test: %d of 17" % f) if f else "PASS self-test: 17/17")
     return 1 if f else 0
 
 
