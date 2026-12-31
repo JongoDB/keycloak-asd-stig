@@ -81,12 +81,28 @@ if [ -z "$S" ]; then :; fi
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
   st "the guard names docker run printouts (captured, direct, continued, captured over lines) and the other cuts, and nothing filtered or quiet" "$got" "./fixture2.sh:1 ./fixture2.sh:2 ./fixture2.sh:7 ./fixture2.sh:11 ./fixture2.sh:13 ./fixture2.sh:14 ./fixture2.sh:15 ./fixture2.sh:16"
+  # ... the other spellings of a cut (head -c90, head --bytes=N, %.Ns anywhere in printf's format), and a redirect of
+  # stderr only, which leaves stdout printed; quiet: stdout and stderr both sent away, or stdout to a file under $T
+  G=$(mktemp -d); cat > "$G/fixture3.sh" <<'FIX'
+s=$(docker logs "$N" 2>&1)
+bad "a: $(printf '%s\n' "$s" | head -c90 | filter_log_lines)"
+bad "b: $(printf '%s\n' "$s" | head --bytes=90 | filter_log_lines)"
+bad "c: $(printf '%s %.90s\n' x "$s" | filter_log_lines)"
+bad "d: $(printf '%-5.90s\n' "$s" | filter_log_lines)"
+docker logs "$N" 2>/dev/null
+docker logs "$N" 2> "$T/err"
+docker logs "$N" >/dev/null 2>&1
+docker logs "$N" &>/dev/null
+docker logs "$N" > "$T/log" 2>&1
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names the other cut spellings and a stderr-only redirect, and not stdout sent away" "$got" "./fixture3.sh:2 ./fixture3.sh:3 ./fixture3.sh:4 ./fixture3.sh:5 ./fixture3.sh:6 ./fixture3.sh:7"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
     out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
     st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
   fi
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 13"; exit 1; }
-  echo "PASS self-test: 13/13"; exit 0
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 14"; exit 1; }
+  echo "PASS self-test: 14/14"; exit 0
 fi
