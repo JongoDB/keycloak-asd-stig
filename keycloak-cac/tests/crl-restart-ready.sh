@@ -223,7 +223,8 @@ check "STIG-CRL-INCOMPLETE logged while CRLs were missing" "$(docker logs "$N" 2
 docker stop "$N" >/dev/null
 rm -f "$T/mirror/DODIDCA_70.crl"
 docker run --rm --user 0 -v "$VOL:/c" --entrypoint bash "$IMG" -c 'rm -f /c/DODIDCA_70.crl'; RM=$(date +%s)
-# release the held pass; if the container is still running, its cache write lands now (up to 60 s)
+# release the held pass. The container is stopped, so that pass died with it and the container can't write the cache; the wait
+# below ends at once (it would wait up to 60 s for the write if the container were still running)
 C0=$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true); rm -f "$T/mirror/.hold"
 for i in $(seq 1 30); do docker inspect -f '{{.State.Running}}' "$N" 2>/dev/null | grep -q true || break
   [ "$(docker logs "$N" 2>&1 | grep -c "CRL cache /crl-cache:" || true)" -gt "$C0" ] && break; sleep 2; done
@@ -235,7 +236,7 @@ check "one CRL unavailable: ready DEGRADED after the ${GRACE}s grace (not out of
   "$([ -n "$READY_AT" ] && [ $((S1 - S0)) -ge $((GRACE - 15)) ] && grep -q "ready DEGRADED: 1 of $EXPECTED CRLs not installed: DODIDCA_70.crl" <<<"$LAST" && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "${LAST:0:110}" | filter_log_lines)"
 [ "${res[-1]}" = 1 ] || { # what that check saw: the cache file's time against the delete, and step 3's refresh and cache lines
   echo "one CRL unavailable: deleted at $RM; DODIDCA_70.crl in the cache now: $(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'stat -c %Y /c/DODIDCA_70.crl 2>/dev/null || echo absent')"
-  docker logs --timestamps --since "$S3" "$N" 2>&1 | grep -E "CRLs refreshed:|CRL cache /crl-cache:" | cut -c1-160 | filter_log_lines; }
+  docker logs --timestamps --since "$S3" "$N" 2>&1 | grep -E "CRLs refreshed:|CRL cache /crl-cache:" | cut -c1-160 | filter_log_lines || true; }
 n70=$(docker logs "$N" 2>&1 | grep STIG-CRL-INCOMPLETE | grep -c DODIDCA_70.crl || true)
 check "... and keeps naming it while it retries (STIG-CRL-INCOMPLETE ... DODIDCA_70.crl)" "$([ "${n70:-0}" -gt 0 ] && echo 1 || echo 0)" "$n70 lines"
 cards=$(try_cards)
