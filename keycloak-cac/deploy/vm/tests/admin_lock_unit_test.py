@@ -166,6 +166,10 @@ t("add-client --host from the workstation runs (it reaches the remote call), wit
 out, called = run("cmd_add_client", on_host=True, host="idp-host")
 t("add-client --host on the IdP host runs without holding the local lock", (out, called), ("returned", [False]))
 
+# 8c. add-client without --host, on the IdP host, runs under the lock
+out, called = run("cmd_add_client", on_host=True, host=None)
+t("add-client without --host, on the IdP host, runs under the lock", (out, called), ("returned", [True]))
+
 # 8b. a command whose --host means something else (smtp's mail server) still takes the lock on the IdP host
 out, called = run("cmd_smtp", on_host=True, host="mail.example.test")
 t("smtp with its own --host still runs under the lock", (out, called), ("returned", [True]))
@@ -236,6 +240,15 @@ def reaches_writer(name):
 t("no read-only command reaches a writer, and the check sees add-client's and delegate-test-twin's",
   (sorted((c, c in fns and not reaches_writer(c)) for c in m.READ_ONLY_COMMANDS), reaches_writer("cmd_add_client"), reaches_writer("cmd_delegate_test_twin")),
   (sorted((c, True) for c in m.READ_ONLY_COMMANDS), True, True))
+
+# 15. the command line goes through run_command(): the entry point calls run_command(a), and nothing else calls a.fn(a)
+main_calls = [n for x in tree.body if isinstance(x, ast.If) and "__main__" in ast.unparse(x.test)
+              for n in ast.walk(x) if isinstance(n, ast.Call)]
+direct = [f.name for f in tree.body if isinstance(f, ast.FunctionDef) and f.name != "run_command"
+          for n in ast.walk(f) if isinstance(n, ast.Call) and ast.unparse(n.func) == "a.fn"]
+direct += ["(entry point)" for n in main_calls if ast.unparse(n.func) == "a.fn"]
+t("the entry point calls run_command(a), and no other code calls a.fn(a)",
+  (any(ast.unparse(n) == "run_command(a)" for n in main_calls), direct), (True, []))
 
 n = len(res); f = res.count(False)
 print(("FAIL: %d of %d" % (f, n)) if f else "PASS: %d/%d" % (n, n))

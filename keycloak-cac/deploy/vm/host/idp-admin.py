@@ -120,8 +120,8 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
 One command at a time: on the IdP host every command except cert-check, check-clients and inheritance-statement takes
 the idp-admin.py lock (/srv/idp/state/idp-admin.lock) and holds it until it ends; a command that finds it held waits up
 to 480 s (guard) or 300 s (any other), then the guard reports STIG-ADMIN-GUARD-SKIPPED and exits 1 and any other command
-is refused, unchanged. IDP_ADMIN_LOCK_WAIT=<seconds> sets the wait. add-client --host takes no lock on the operator
-Mac; the IdP host's run takes it there.
+is refused, unchanged. IDP_ADMIN_LOCK_WAIT=<seconds> sets the wait. add-client --host takes no local lock; the run on
+--host takes it there.
 """
 import argparse, http.client, importlib.machinery, importlib.util, json, os, re, socket, ssl, subprocess, sys, time, urllib.parse
 
