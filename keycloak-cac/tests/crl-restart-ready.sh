@@ -135,7 +135,8 @@ PY
 watch 300
 check "first start: healthy" "$([ -n "$READY_AT" ] && echo 1 || echo 0)" "$(printf '%s\n' "$LAST" | filter_then_cut 120)"
 check "first start: never ready while a CRL was missing ($EXPECTED expected)" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "ready with ${READY_AT:-?}"
-held=$(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'ls /c/*.crl 2>/dev/null | wc -l' | tr -d ' ')
+held=$(docker run --rm -v "$VOL:/c:ro" --entrypoint bash "$IMG" -c 'ls /c/*.crl 2>/dev/null | wc -l' 2> "$T/held.err" | tr -d ' ') \
+  || { filter_log_lines < "$T/held.err"; echo "FAIL counting the CRLs in the cache"; exit 1; }
 check "first start: the cache holds every expected CRL" "$([ "${held:-0}" -eq "$EXPECTED" ] && echo 1 || echo 0)" "$held of $EXPECTED"
 
 # 2. restart with the CRL source down: CRLs from the cache, before Keycloak starts
@@ -161,7 +162,8 @@ docker restart "$N" >/dev/null; S0=$(date +%s); K=${#res[@]}
 # any one, and the container waits for the first refresh by design (cac-entrypoint.sh), so that is the branch checked
 STALE=$(docker run --rm -v "$T/mirror:/m:ro" --entrypoint bash "$IMG" -c 'for f in /m/*.crl; do
     nu=$( (openssl crl -inform DER -in "$f" -noout -nextupdate || openssl crl -in "$f" -noout -nextupdate) 2>/dev/null | sed -n "s/^nextUpdate=//p")
-    e=""; [ -z "$nu" ] || e=$(date -d "$nu" +%s 2>/dev/null || true); printf "%s\t%s\n" "${f##*/}" "$e"; done' | stale_crls "$S0")
+    e=""; [ -z "$nu" ] || e=$(date -d "$nu" +%s 2>/dev/null || true); printf "%s\t%s\n" "${f##*/}" "$e"; done' 2> "$T/stale.err" | stale_crls "$S0") \
+  || { filter_log_lines < "$T/stale.err"; echo "FAIL listing the source's CRLs past nextUpdate"; exit 1; }
 watch 300; S1=$(date +%s); R1=$(docker logs "$N" 2>&1 | grep -c "CRLs refreshed:" || true)
 check "slow source: healthy, every expected CRL installed when first ready" "$([ -n "$READY_AT" ] && [ $BAD = 0 ] && echo 1 || echo 0)" "after $((S1 - S0))s: $(printf '%s\n' "$LAST" | filter_then_cut 100)"
 if [ -z "$STALE" ]; then
