@@ -53,7 +53,7 @@ python3 - "$ROOT/keycloak-asd-stig/scripts" "$T/cards" "$PORT" "$N" "$T0" "$ROOT
 import argparse, subprocess, sys
 sys.path.insert(0, sys.argv[1]); import e2e_check as E
 C, PORT, N, T0 = sys.argv[2:6]
-sys.path.insert(0, sys.argv[6]); from log_window import iso_ns, split_at_refresh, ts_ns
+sys.path.insert(0, sys.argv[6]); from log_window import iso_ns, split_at_refresh, startup_detail, ts_ns
 # T0 is cut to the second and taken before the restart, so the read can reach into the first boot: only a refresh
 # line logged at or after the restart's own start time is the mark
 STARTED = ts_ns(sys.argv[7] + " ")
@@ -67,7 +67,7 @@ def check(n, ok, d=""): res.append(bool(ok)); print("%s %-80s %s" % ("PASS" if o
 check("the start-up window reports not-yet-installed CRLs as STIG-CRL-MISSING", "STIG-CRL-MISSING" in window, "%d lines" % window.count("STIG-CRL-MISSING"))
 check("... and never as STIG-CRL-UNREADABLE", "STIG-CRL-UNREADABLE" not in window + after, "%d lines" % (window + after).count("STIG-CRL-UNREADABLE"))
 check("once the CRLs are installed, nothing more is reported (45 s)", at is not None and "STIG-CRL-MISSING" not in after,
-      "%d lines" % after.count("STIG-CRL-MISSING") if at is not None else "no refresh line in the log")
+      startup_detail(tl, STARTED))
 # what that check saw: the MISSING lines after the first refresh, and every refresh since T0 with its counts (a refresh
 # with failures looks different here). Lines naming a token, secret, password or key= are never printed.
 import re
