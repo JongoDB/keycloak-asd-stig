@@ -99,12 +99,23 @@ s2=$(smp2); echo "s2: $s2"
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
   st "the guard names the other cut spellings and a stderr-only redirect (a function's exec included), and not stdout sent away" "$got" "./fixture3.sh:2 ./fixture3.sh:3 ./fixture3.sh:4 ./fixture3.sh:5 ./fixture3.sh:6 ./fixture3.sh:7 ./fixture3.sh:12"
+  # ... and a redirect of stdout alone, which leaves the container's stderr printed (docker logs replays it, and an
+  # attached docker run passes it through)
+  G=$(mktemp -d); cat > "$G/fixture4.sh" <<'FIX'
+docker logs "$N" >/dev/null
+docker logs "$N" 1>/dev/null
+docker logs "$N" > "$T/l"
+docker logs "$N" 2>&1 >/dev/null
+docker run --rm "$IMG" cmd 1>/dev/null
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names a stdout-only redirect of docker logs and docker run" "$got" "./fixture4.sh:1 ./fixture4.sh:2 ./fixture4.sh:3 ./fixture4.sh:4 ./fixture4.sh:5"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
     out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
     st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
   fi
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 14"; exit 1; }
-  echo "PASS self-test: 14/14"; exit 0
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 15"; exit 1; }
+  echo "PASS self-test: 15/15"; exit 0
 fi
