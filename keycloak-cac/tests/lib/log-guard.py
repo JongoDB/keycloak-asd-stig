@@ -1,4 +1,5 @@
-"""Every place in these test scripts where container text can reach the job's output goes through filter_log_lines.
+"""Names places in these test scripts (keycloak-cac/tests/*.sh) where container text reaches the job's output without
+filter_log_lines, within the forms described here; it reads no other file.
 Container text is what `docker logs` / `$ENGINE logs` return, what `docker run` / `$ENGINE run` prints (except a run
 whose first option is -d, which prints only the new container's id), and what a captured `docker exec` / `$ENGINE exec`
 returns (directly, or through a function in the same script whose body runs one, such as a health sample). It reaches
@@ -8,10 +9,11 @@ output when it is
     or a count (grep -c, wc -l);
   - captured into a variable (or copied whole into another, X="$Y") whose value is later printed the same way.
 A log read or a run that is not captured is judged as printed directly; an exec that is not captured prints that
-command's own output, which these scripts redirect or which is empty, and is not judged. Output sent to /dev/null or to a
-file under $T is quiet. A command continued with a trailing backslash, and a capture whose $( ) spans several lines, are
+command's own output, which these scripts redirect or which is empty, and is not judged. Output whose stdout is sent to
+/dev/null or to a file under $T (>, 1>, &>) is quiet; a redirect of stderr alone (2>) is not. A command continued with a trailing backslash, and a capture whose $( ) spans several lines, are
 read as one line, numbered by its first.
-Text that is cut before it is filtered (`cut -c`, `head -c`, `${VAR:0:N}`, `${VAR::N}`, `printf '%.Ns'`, or a variable
+Text that is cut before it is filtered (`cut -c`, `head -c`, `head --bytes`, `${VAR:0:N}`, `${VAR::N}`, a `%.Ns` anywhere
+in printf's format, or a variable
 that holds a cut of container text) counts as not filtered: the cut can remove a line's credential word and keep the
 value before it. filter_then_cut filters, then cuts.
 Prints file:line for each one that does not pass through filter_log_lines (or filter_then_cut)."""
@@ -20,12 +22,12 @@ LOGS = re.compile(r'(?:\bdocker|\$ENGINE)\s+logs\b')
 EXEC = re.compile(r'(?:\bdocker|\$ENGINE)\s+exec\b')
 RUN = re.compile(r'(?:\bdocker|\$ENGINE)\s+run\b(?!\s+-d\b)')
 FILTERS = ("filter_log_lines", "filter_then_cut")
-CUT = re.compile(r'\bcut\s+-c|\bhead\s+-c\b|\$\{[A-Za-z_][A-Za-z0-9_]*::?[0-9]|\bprintf\s+["\']?%\.[0-9]+s')
+CUT = re.compile(r'\bcut\s+-c|\bhead\s+(?:-c|--bytes)|\$\{[A-Za-z_][A-Za-z0-9_]*::?[0-9]|\bprintf\s+(?:"[^"]*|\'[^\']*)%[-+ #0]*[0-9]*\.[0-9]+s')
 def filtered(t):
     """t passes through a filter, and isn't cut before the filter reads it"""
     i = min([t.find(f) for f in FILTERS if f in t], default=-1)
     return i >= 0 and not CUT.search(t[:i])
-QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|>\s*/dev/null|>\s*"?\$T\b')
+QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|(?<![0-9])[1&]?>\s*(?:/dev/null|"?\$T\b)')   # stdout sent away (>, 1>, &>); 2> alone leaves it printed
 def subs(s):
     """(start, end, body) of every $( ) in s, innermost included; end is the index of its closing paren"""
     out, stack, i = [], [], 0
@@ -74,7 +76,7 @@ def source_functions(lines):
     for line in lines:
         m = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{', line)
         if m: cur = m.group(1)
-        if cur and (LOGS.search(line) or (EXEC.search(line) and not re.search(r'>\s*"?\$T|>\s*/dev/null', line))): found.add(cur)
+        if cur and (LOGS.search(line) or (EXEC.search(line) and not re.search(r'(?<![0-9])[1&]?>\s*(?:/dev/null|"?\$T\b)', line))): found.add(cur)   # stdout sent away
         if cur and re.match(r'\s*\}', line) or (m and line.rstrip().endswith('}')): cur = None
     return found
 def check_file(path):

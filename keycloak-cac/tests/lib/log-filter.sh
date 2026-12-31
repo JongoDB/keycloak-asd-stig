@@ -22,12 +22,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run,
   st "a value before its credential word, the word past the cut, isn't printed" "$(printf '%s\n' "$v" | filter_then_cut 40)" "$W"
   st "only the naming line of several is withheld, then the text is cut" "$(printf 'ok\n%s\n' "$v" | filter_then_cut 40)" "$(printf 'ok\n%s' "$W")"
   st "a long plain line is cut to N characters" "$(printf 'keycloak-cac: CRLs refreshed: 19 ok, 0 failed, 0 skipped\n' | filter_then_cut 40)" "keycloak-cac: CRLs refreshed: 19 ok, 0 f"
-  # every place these tests let container text (logs, or a captured exec) reach the job's output - printed directly,
-  # substituted into printed text, or captured and printed later - goes through the filter: lib/log-guard.py names each
-  # one that does not
+  # container text (logs, a docker run's output, or a captured exec) that these scripts let reach the job's output -
+  # printed directly, substituted into printed text, or captured and printed later - is meant to go through the filter:
+  # lib/log-guard.py names each place that doesn't, within the forms it knows, in the test scripts (*.sh) only
   D="$(cd "$(dirname "$0")/.." && pwd)"
   raw=$(python3 -I "$D/lib/log-guard.py" "$D")
-  st "every printout of container text in keycloak-cac/tests is filtered" "$raw" ""
+  st "the guard, run over the test scripts (*.sh), names nothing" "$raw" ""
   # the guard itself, on a fixture: each way log text reaches the output is named, each quiet use is not
   G=$(mktemp -d); cat > "$G/fixture.sh" <<'FIX'
 docker logs "$N" 2>&1 | tail -20
@@ -94,9 +94,11 @@ docker logs "$N" 2> "$T/err"
 docker logs "$N" >/dev/null 2>&1
 docker logs "$N" &>/dev/null
 docker logs "$N" > "$T/log" 2>&1
+smp2() { docker exec "$N" health 2>/dev/null; }
+s2=$(smp2); echo "s2: $s2"
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
-  st "the guard names the other cut spellings and a stderr-only redirect, and not stdout sent away" "$got" "./fixture3.sh:2 ./fixture3.sh:3 ./fixture3.sh:4 ./fixture3.sh:5 ./fixture3.sh:6 ./fixture3.sh:7"
+  st "the guard names the other cut spellings and a stderr-only redirect (a function's exec included), and not stdout sent away" "$got" "./fixture3.sh:2 ./fixture3.sh:3 ./fixture3.sh:4 ./fixture3.sh:5 ./fixture3.sh:6 ./fixture3.sh:7 ./fixture3.sh:12"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
