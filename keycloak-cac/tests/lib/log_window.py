@@ -47,6 +47,17 @@ def split_at_refresh(lines, since_ns=None):
     return window, after, at
 
 
+def startup_detail(lines, since_ns):
+    """The detail of crl-startup-window.sh's "nothing more is reported" check: how many STIG-CRL-MISSING lines came after
+    the first refresh since the restart, or why there is no mark to count from."""
+    if since_ns is None:
+        return "no refresh line in the log"
+    window, after, at = split_at_refresh(lines, since_ns)
+    if at is None:
+        return "no refresh line in the log"
+    return "%d lines" % "\n".join(after).count("STIG-CRL-MISSING")
+
+
 def self_test():
     f = 0
     def st(what, got, want):
@@ -86,7 +97,10 @@ def self_test():
     lines = [L("37.0", M), "  untimestamped, after a window line", L("38.5", "cac-pki: CRLs refreshed: 19 replaced"),
              L("39.0", M), "  untimestamped, after a later line"]
     st("a line without a timestamp goes with the line before it", split_at_refresh(lines)[:2], (lines[:3], lines[3:]))
-    print(("FAIL self-test: %d of 13" % f) if f else "PASS self-test: 13/13")
+    lines = [L("37.0", M), L("38.5", "cac-pki: CRLs refreshed: 19 replaced")]
+    st("with the restart's start time unreadable, the detail says so, not \"no refresh line\"", startup_detail(lines, None),
+       "the restart's start time couldn't be read (State.StartedAt)")
+    print(("FAIL self-test: %d of 14" % f) if f else "PASS self-test: 14/14")
     return 1 if f else 0
 
 
