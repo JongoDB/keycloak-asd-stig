@@ -1,0 +1,91 @@
+"""Every place in these test scripts where container text can reach the job's output goes through filter_log_lines.
+Container text is what `docker logs` / `$ENGINE logs` return, and what a captured `docker exec` / `$ENGINE exec` returns
+(directly, or through a function in the same script whose body runs one, such as a health sample). It reaches output
+when it is
+  - printed directly: a pipeline that is not inside a $( ) and does not end in a test or a count;
+  - substituted into printed text: inside a $( ) that is not a here-string feeding a test, a boolean (… echo 1 || echo 0)
+    or a count (grep -c, wc -l);
+  - captured into a variable (or copied whole into another, X="$Y") whose value is later printed the same way.
+A log read that is not captured is judged as printed directly; an exec that is not captured prints that command's own
+output, which these scripts redirect or which is empty, and is not judged.
+Prints file:line for each one that does not pass through filter_log_lines."""
+import re, sys, glob, os
+LOGS = re.compile(r'(?:\bdocker|\$ENGINE)\s+logs\b')
+EXEC = re.compile(r'(?:\bdocker|\$ENGINE)\s+exec\b')
+QUIET = re.compile(r'\|\s*(grep\s+-[a-zA-Z]*[qc]|wc\s+-l|ready_before_refresh)\b|>\s*/dev/null')
+def subs(s):
+    """(start, end, body) of every $( ) in s, innermost included; end is the index of its closing paren"""
+    out, stack, i = [], [], 0
+    while i < len(s):
+        if s.startswith('$(', i): stack.append(i); i += 2; continue
+        c = s[i]
+        if c == '(' : stack.append(-1)
+        elif c == ')' and stack:
+            st = stack.pop()
+            if st >= 0: out.append((st, i, s[st + 2:i]))
+        i += 1
+    return out
+def quiet_sub(s, st, en, body):
+    b = body.rstrip()
+    if re.search(r'echo 1 \|\| echo 0$', b): return True                              # a boolean
+    if re.search(r'(grep\s+-[a-zA-Z]*c\b[^|]*|wc\s+-l[^|]*|tr -d [^|]*)(\|\|\s*true)?$', b) and QUIET.search(body + ' '): return True   # a count
+    if s[max(0, st - 4):st].endswith('<<<"'): return True                                # a here-string: read by the command before it
+    return False
+def enclosing(subl, pos):
+    c = [x for x in subl if x[0] < pos < x[1]]
+    return sorted(c, key=lambda x: x[1] - x[0])
+def source_functions(lines):
+    """names of functions whose body reads container text (a log read or an exec whose output is not redirected)"""
+    found, cur = set(), None
+    for line in lines:
+        m = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{', line)
+        if m: cur = m.group(1)
+        if cur and (LOGS.search(line) or (EXEC.search(line) and not re.search(r'>\s*"?\$T|>\s*/dev/null', line))): found.add(cur)
+        if cur and re.match(r'\s*\}', line) or (m and line.rstrip().endswith('}')): cur = None
+    return found
+def check_file(path):
+    bad, raw = [], set()
+    lines = open(path, encoding="utf-8").read().split("\n")
+    fns = source_functions(lines)
+    SRC = re.compile(LOGS.pattern + '|' + EXEC.pattern + ('|\\$\\((?:%s)\\)' % '|'.join(sorted(fns)) if fns else ''))
+    for n, line in enumerate(lines, 1):
+        s = line.split(' #')[0] if not line.lstrip().startswith('#') else ''
+        if not s.strip(): continue
+        sl = subs(s)
+        # captures: NAME=$( … logs … ) holding text (not a count)
+        for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)=\$\(', s):
+            st = m.end() - 2; body = next((b for a, e, b in sl if a == st), "")
+            if (SRC.search(body) or SRC.search('$(' + body + ')')) and not quiet_sub(s, st, 0, body) and 'filter_log_lines' not in body: raw.add(m.group(1))
+            else: raw.discard(m.group(1))                                                   # reassigned from something else
+        for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)="?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?(?=[;\s]|$)', s):   # X="$Y": a whole copy
+            if m.group(2) in raw: raw.add(m.group(1))
+        for m in SRC.finditer(s):
+            enc = enclosing(sl, m.start())
+            if not LOGS.match(s, m.start()) and not enc: continue                        # an exec not captured: not judged
+            if s.startswith('$(', m.start()): enc = enclosing(sl, m.start() + 1)          # $(fn): judged by where it sits
+            if not enc:
+                rest = re.split(r'&&|\|\||;|\}', s[m.start():])[0]
+                if not QUIET.search(rest) and 'filter_log_lines' not in rest: bad.append(n)
+                continue
+            inner = enc[0]
+            if re.search(r'\b[A-Za-z_][A-Za-z0-9_]*=\$\($', s[:inner[0] + 2]): continue      # a capture: judged where it is printed
+            if any(quiet_sub(s, a, e, b) for a, e, b in enc): continue
+            if any('filter_log_lines' in b for a, e, b in enc): continue
+            bad.append(n)
+        for v in raw:
+            for m in re.finditer(r'\$\{?%s\b' % v, s):
+                if re.match(r'\b%s=' % v, s[m.start() + 1:]) : continue
+                pre = s[:m.start()]
+                if pre.endswith('<<<"'): continue
+                if re.search(r'\b[A-Za-z_][A-Za-z0-9_]*="?$', pre) or re.search(r'\bcase\s+"?$', pre): continue   # copied or matched, not printed
+                if re.match(r'\$\{?%s[^"]*"\s*\|\s*grep\s+-[a-zA-Z]*q' % v, s[m.start():]) : continue   # echo "$v" | grep -q
+                enc = enclosing(sl, m.start())
+                if any(quiet_sub(s, a, e, b) for a, e, b in enc): continue
+                if any('filter_log_lines' in b for a, e, b in enc): continue
+                bad.append(n)
+    return sorted(set(bad))
+if __name__ == "__main__":
+    d = sys.argv[1]; found = []
+    for p in sorted(glob.glob(os.path.join(d, "*.sh"))):
+        found += ["./%s:%d" % (os.path.basename(p), n) for n in check_file(p)]
+    print(" ".join(found))

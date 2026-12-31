@@ -15,17 +15,36 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--self-test" ]; then   # run,
   st "PASSWORD, any case, is withheld" "$(printf 'KC_DB_PASSWORD=x\n' | filter_log_lines)" "$W"
   st "key= is withheld" "$(printf 'api key=x\n' | filter_log_lines)" "$W"
   st "\"keys\" without = is printed as it is" "$(printf 'two keys here\n' | filter_log_lines)" "two keys here"
-  # every place these tests print raw container log text (a docker logs pipeline ending in tail/head, not inside $(...))
-  # goes through the filter
+  # every place these tests let container text (logs, or a captured exec) reach the job's output - printed directly,
+  # substituted into printed text, or captured and printed later - goes through the filter: lib/log-guard.py names each
+  # one that does not
   D="$(cd "$(dirname "$0")/.." && pwd)"
-  raw=$(cd "$D" && grep -nE 'docker logs.*\| *(tail|head) -[0-9]' ./*.sh | grep -vE '\$\(docker logs|=\$\(' | grep -v 'filter_log_lines' | cut -d: -f1,2 | tr '\n' ' ' || true)
-  st "every raw docker logs printout in keycloak-cac/tests is filtered" "$raw" ""
+  raw=$(python3 -I "$D/lib/log-guard.py" "$D")
+  st "every printout of container text in keycloak-cac/tests is filtered" "$raw" ""
+  # the guard itself, on a fixture: each way log text reaches the output is named, each quiet use is not
+  G=$(mktemp -d); cat > "$G/fixture.sh" <<'FIX'
+docker logs "$N" 2>&1 | tail -20
+bad "never ready: $($ENGINE logs "$N" 2>&1 | tail -3)"
+out=$($ENGINE logs "$N" 2>&1)
+bad "refused: $(echo "$out" | tail -2)"
+check "x" "$(docker logs "$N" 2>&1 | grep -q ready && echo 1 || echo 0)" "$(docker logs "$N" 2>&1 | grep -c x || true) lines"
+n=$(docker logs "$N" 2>&1 | grep -c STIG || true); grep -qF "z" <<<"$(docker logs "$N" 2>&1)"; echo "$out" | grep -q y
+docker logs "$N" 2>&1 | tail -20 | filter_log_lines; bad "ok: $(echo "$out" | tail -2 | filter_log_lines)"
+out=$(curl -s "$U"); echo "$out"
+smp() { docker exec "$N" health 2>&1; }
+s=$(smp); LAST="$s"; r=${s%% *}; case "$s" in ok*) :;; esac; grep -q x <<<"$LAST"
+check "y" "$([ "$r" = 0 ] && echo 1 || echo 0)" "${LAST:0:100}"
+h=$(docker exec "$N" cat /etc/x); bad "h: $h"; docker exec "$N" cat /f > "$T/f"
+check "z" "$([ -n "$s" ] && echo 1 || echo 0)" "$(printf '%s\n' "${s:0:100}" | filter_log_lines)"
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names direct, substituted and captured printouts (logs and exec), and nothing quiet or filtered" "$got" "./fixture.sh:1 ./fixture.sh:2 ./fixture.sh:4 ./fixture.sh:11 ./fixture.sh:12"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
     out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
     st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
   fi
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 8"; exit 1; }
-  echo "PASS self-test: 8/8"; exit 0
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 9"; exit 1; }
+  echo "PASS self-test: 9/9"; exit 0
 fi
