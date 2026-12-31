@@ -49,7 +49,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from log_filter import filter_log_lines, read_log, run_captured, tail_filtered  # noqa: E402  printed container, tool and app output names no credential
+from log_filter import filter_log_lines, read_log, run_captured, run_checked, tail_filtered  # noqa: E402  printed container, tool and app output names no credential
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(os.path.dirname(HERE))
@@ -123,7 +123,7 @@ class Admin:
     def call(self, method, path, body=None, ok=(200, 201, 204)):
         r = self.s.request(method, KC + "/admin/realms" + path, json=body)
         if r.status_code not in ok:
-            raise RuntimeError("%s %s -> %s %s" % (method, path, r.status_code, r.text[:300]))
+            raise RuntimeError("%s %s -> %s %s" % (method, path, r.status_code, filter_log_lines(r.text)[:300]))   # filtered, then cut
         return r.json() if r.text and r.headers.get("content-type", "").startswith("application/json") else r
 
 
@@ -619,7 +619,7 @@ def main():
     a = ap.parse_args()
     apps = a.apps.split(",")
     if "go" in apps and not os.environ.get("GO_RP_BIN"):
-        subprocess.run(["go", "build", "-o", "keycloak-rp", "."], cwd=os.path.join(EX, "go"), check=True)
+        run_checked(["go", "build", "-o", "keycloak-rp", "."], cwd=os.path.join(EX, "go"))   # its messages only filtered, on failure
     work = tempfile.mkdtemp(prefix="rp-e2e-")
     password = secrets.token_urlsafe(18)
     try:
