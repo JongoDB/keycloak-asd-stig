@@ -14,7 +14,7 @@ entra-show is the read the live steps quote before and after a change to the Ent
 
   python3 entra_show_unit_test.py [--admin ../host/idp-admin.py]
 """
-import argparse, contextlib, importlib.machinery, importlib.util, io, json, os, sys, tempfile, urllib.parse
+import argparse, contextlib, importlib.machinery, importlib.util, io, json, os, re, sys, tempfile, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser(); ap.add_argument("--admin", default=os.path.join(HERE, "..", "host", "idp-admin.py"))
@@ -80,20 +80,24 @@ class FakeKC:
             raise SystemExit("%s %s -> 404" % (method, path))
         return json.loads(json.dumps(r))
 
-def run(argv, kc, lock):
-    """parse + run_command as the host's __main__ does; (exit code, combined output). Never raises."""
+CWD = tempfile.mkdtemp(prefix="entra-show-cwd-")           # every run happens here; it must stay empty
+def run(argv, kc, lock, split=False):
+    """parse + run_command as the host's __main__ does, in the empty CWD; (exit code, combined output), or with split
+    (exit code, stdout, stderr). Never raises."""
     # as on the IdP host: a config present, so run_command takes the lock for any command not in READ_ONLY_COMMANDS
     # (with no config it runs every command unlocked, and the lock check below would prove nothing)
     M.KC = lambda: kc; M.LOCK = lock; M.CFG = dict(M.CFG or {}, CAC_PUBLIC_URL="https://idp.example.test")
-    out = io.StringIO(); code = 0
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    out = io.StringIO(); err = io.StringIO() if split else out; code = 0; here = os.getcwd(); os.chdir(CWD)
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             M.run_command(M.parse_cli(argv))
         except SystemExit as e:
             code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
         except Exception as e:                      # reported as a failure of the assertions below, not a crash
             code = "raised %s: %s" % (type(e).__name__, e)
-    return code, out.getvalue()
+        finally:
+            os.chdir(here)
+    return (code, out.getvalue(), err.getvalue()) if split else (code, out.getvalue())
 
 tmp = tempfile.mkdtemp(prefix="entra-show-test-")
 lock = os.path.join(tmp, "state", "idp-admin.lock")
@@ -145,6 +149,30 @@ check("... read-only here too: GET only", kc.requests and all(m == "GET" for m, 
 
 kc = FakeKC(provider=False); code, text = run(["entra-show"], kc, lock)
 check("no such provider: a non-zero exit and one line", code not in (0, None) and len(text.strip().splitlines()) == 1, (code, text[-300:]))
+kc = FakeKC(provider=False); code, so, se = run(["entra-show"], kc, lock, split=True)
+check("... and that line goes to stderr, nothing to stdout", code not in (0, None) and not so.strip() and len(se.strip().splitlines()) == 1,
+      (code, so[-100:], se[-200:]))
+
+# entra-show talks to Keycloak only through the read-only client
+built = []
+class RecordingReadOnlyKC(getattr(M, "ReadOnlyKC", object)):
+    def __init__(self, kc):
+        built.append(kc); super().__init__(kc)
+real_ro = getattr(M, "ReadOnlyKC", None)
+if real_ro:
+    M.ReadOnlyKC = RecordingReadOnlyKC
+kc = FakeKC(); code, text = run(["entra-show"], kc, lock)
+if real_ro:
+    M.ReadOnlyKC = real_ro
+check("entra-show wraps the admin client it's given in the read-only client", real_ro is not None and code == 0 and built == [kc],
+      (code, len(built)))
+
+# no name in the allow-list looks like a secret
+names = list(getattr(M, "ENTRA_SHOW_SETTINGS", None) or [])
+looks = [n for n in names if re.search(r"secret|password|credential|private|assertion|token(?!url)", n, re.I)]
+check("no setting name printed with its value looks like a secret", names and not looks, looks or "no ENTRA_SHOW_SETTINGS")
+
+check("every run left its working directory empty (entra-show writes no file there)", not os.listdir(CWD), os.listdir(CWD))
 
 # the admin client entra-show uses refuses a write itself, before anything is sent
 ro = getattr(M, "ReadOnlyKC", None)
