@@ -649,16 +649,20 @@ def fix_idp_mfa(kc, alias, tenants):
     refusal and the OTP form -> REQUIRED - and resets the condition's configuration to idp_mfa_cfg(alias, the live
     tenants the config also trusts). Never adds a tenant, an execution or a condition, and never lowers a stricter
     requirement (a REQUIRED sub-flow stays REQUIRED).
-    The provider-MFA condition DISABLED (an operator's emergency stop: trust no provider's MFA) stays DISABLED - it is
-    never re-trusted - and the sub-flow is raised to REQUIRED: the condition is the sub-flow's only one, and a
-    CONDITIONAL sub-flow with no enabled condition is skipped, so left as it is nobody would meet a second factor.
+    With the provider-MFA condition not enabled - DISABLED (an operator's emergency stop: trust no provider's MFA) or
+    deleted - the condition is left as it is (never re-enabled, never added back, so no provider
+    is re-trusted) and the sub-flow is raised to REQUIRED: the condition is the sub-flow's only one, and a CONDITIONAL
+    sub-flow with no enabled condition is skipped, so left as it is nobody would meet a second factor.
     Returns what it changed."""
     done = []
     def put(parent, e, req, what):
         _put_req(kc, parent, e, req); done.append("%s %s -> %s" % (what, e.get("requirement"), req))
     sub = [e for e in _own(kc, POST_BROKER) or [] if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB]
     kids = _own(kc, POST_BROKER_SUB) or []
-    stopped = any(e.get("providerId") == IDP_MFA_COND and e.get("requirement") == "DISABLED" for e in kids)
+    # stopped: the provider-MFA condition, the sub-flow's gate, is not enabled - DISABLED (an operator's emergency stop)
+    # or deleted. A CONDITIONAL sub-flow with no enabled condition is skipped, so nobody would meet a factor; one gated
+    # only on some other condition runs for fewer sign-ins than intended. Either way the sub-flow is raised to REQUIRED.
+    stopped = not any(e.get("providerId") == IDP_MFA_COND and e.get("requirement") != "DISABLED" for e in kids)
     if sub:
         r = sub[0].get("requirement")
         if stopped and r != "REQUIRED":
