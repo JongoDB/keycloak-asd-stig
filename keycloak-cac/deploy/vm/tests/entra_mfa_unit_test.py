@@ -262,6 +262,38 @@ for name, sk, extra in (("the previous shape (an administrators-only sub-flow)",
           not isinstance(r, BaseException) and not any(m in ("DELETE",) or p.endswith("/execution") or p.endswith("/flow") for m, p in kc.writes[w0:]),
           kc.writes[w0:])
 
+# ---- a re-run after the migration, from a console drift: somebody must meet a factor after every write
+def somebody_meets_factor(kc):
+    """True if a sign-in whose token does not vouch for MFA still meets a second factor: a running sub-flow (the
+    previous administrators-only one, or the new one) with an enabled condition, or REQUIRED, that requires a factor"""
+    top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
+    for sub in (PREVIOUS, EVERYONE):
+        r = top.get(sub)
+        if r not in ("CONDITIONAL", "REQUIRED"):
+            continue
+        k = kids(kc, sub)
+        gated = r == "REQUIRED" or any(x.startswith("conditional-") and q != "DISABLED" for x, q in k)
+        if gated and any(x in ("stig-admin-second-factor-required", "auth-otp-form") and q == "REQUIRED" for x, q in k):
+            return True
+    return False
+
+def drop_admin_cond(k):
+    k.flows[ADMINS] = [e for e in k.flows[ADMINS] if e["providerId"] != "conditional-stig-administrator"]
+def nested_after_otp(k):
+    es = k.flows[EVERYONE]; nest = [e for e in es if e["sub"] == ADMINS]
+    k.flows[EVERYONE] = [e for e in es if e["sub"] != ADMINS] + nest
+for name, mut in (("the administrator condition deleted from the nested sub-flow", drop_admin_cond),
+                  ("the nested sub-flow DISABLED", lambda k: [e for e in k.flows[EVERYONE] if e["sub"] == ADMINS][0].update(requirement="DISABLED")),
+                  ("the refusal DISABLED", lambda k: [e for e in k.flows[ADMINS] if e["providerId"] == "stig-admin-second-factor-required"][0].update(requirement="DISABLED")),
+                  ("the nested sub-flow moved after the OTP form", nested_after_otp)):
+    kc = base_realm(PREV); quiet(M.post_broker_flow, kc, "entra", T1, [T1]); mut(kc)
+    was = somebody_meets_factor(kc)
+    gap = []
+    kc.watch = lambda method, p: None if somebody_meets_factor(kc) else gap.append((method, p, kids(kc, M.POST_BROKER)))
+    r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+    check("re-run entra-mfa after the migration, %s: somebody still meets a factor after EVERY write, and it ends current" % name,
+          was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
+
 # ---- drift: the WHOLE configuration and every requirement
 def current(tenants=(T1,)):
     kc = base_realm(PREV); quiet(M.post_broker_flow, kc, "entra", T1, list(tenants)); kc.writes.clear(); return kc
