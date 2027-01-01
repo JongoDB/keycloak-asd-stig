@@ -10,8 +10,9 @@ enrollment is expected of Keycloak's OTP form; it isn't tested here.)
 
   - migration: the previous shape (an administrators-only sub-flow), the live shape before it (conditional-user-attribute
     on a stored entra_amr) and an older one (conditional-user-role, no refusal) all become the current shape IN PLACE;
-    after EVERY admin-API write an administrator whose token does not vouch still meets a second factor and is refused
-    without one - never weaker, never absent;
+    after EVERY admin-API write an administrator whose token does not vouch still meets a second factor (a REQUIRED
+    OTP form), and whenever the new sub-flow runs, its refusal of an administrator with no enrolled factor sits ahead
+    of that form - never weaker, never absent;
   - drift (guard, and the re-read after setup): the WHOLE condition configuration (accept-amr exactly mfa, accept-acr
     empty, alias, tenants) and every requirement (both sub-flows, each execution);
   - guard --fix narrows only: requirements restored, the configuration reset to the live tenants the config also
@@ -147,8 +148,11 @@ def kids(kc, alias):
     return [(("SUB:" + e["sub"]) if e["sub"] else e["providerId"], e["requirement"]) for e in kc.flows.get(alias, [])]
 
 def admin_still_strict(kc):
-    """True if an administrator whose token does not vouch for MFA still meets a second factor and is refused without
-    an enrolled one: the previous administrators-only sub-flow intact, or the new shape intact"""
+    """True if an administrator whose token does not vouch for MFA still meets a second factor (a REQUIRED OTP form):
+    through the previous administrators-only sub-flow (an enabled condition and that form), or through the new one (a
+    REQUIRED condition or the sub-flow REQUIRED, the nested administrators' step CONDITIONAL with its condition and
+    refusal REQUIRED, and that form). The second branch checks that the refusal is there and REQUIRED, not where it
+    sits (new_one_complete checks that); the first doesn't look at the refusal, and the older start has none"""
     top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
     if top.get(PREVIOUS) == "CONDITIONAL":
         k = kids(kc, PREVIOUS)      # as before this change: a condition left (one fewer runs it for MORE sign-ins), the OTP form
@@ -258,7 +262,7 @@ for name, sk, extra in (("the previous shape (an administrators-only sub-flow)",
     check("migrate %s: ends in the current shape (the condition, the nested administrators' step, the OTP form)" % name,
           not isinstance(r, BaseException) and is_current(kc),
           (repr(r)[:80] if isinstance(r, BaseException) else "", kids(kc, M.POST_BROKER), kids(kc, EVERYONE), kids(kc, ADMINS)))
-    check("... after EVERY write an administrator whose token does not vouch still meets a factor, refused without one",
+    check("... after EVERY write an administrator whose token does not vouch still meets a factor (the refusal: the next check)",
           not bad and len(kc.writes) > 0, bad[:2] or "%d writes" % len(kc.writes))
     check("... and the new sub-flow never runs before its nested administrators' refusal sits ahead of the OTP form",
           not early, early[:1])
