@@ -324,6 +324,43 @@ check("re-run entra-mfa with the administrators-only sub-flow DISABLED beside an
       "meets a factor after EVERY write, and it ends current", was and not gap and not isinstance(r, BaseException) and is_current(kc),
       (was, len(gap), gap[:1]))
 
+# the administrators-only sub-flow present but no longer asking for a factor - ALTERNATIVE (Keycloak ignores an
+# ALTERNATIVE sub-flow beside REQUIRED siblings), or CONDITIONAL with its refusal and OTP form DISABLED - beside an
+# incomplete new sub-flow that runs: the new one is the only one asking, so the re-run must not disable it
+def prev_alternative(k):
+    [e for e in k.flows[M.POST_BROKER] if e["sub"] == PREVIOUS][0]["requirement"] = "ALTERNATIVE"
+def prev_asks_nothing(k):
+    for e in k.flows[PREVIOUS]:
+        if e["providerId"] in ("stig-admin-second-factor-required", "auth-otp-form"):
+            e["requirement"] = "DISABLED"
+for pname, pmut, kinds in (("ALTERNATIVE", prev_alternative, ("after the OTP form", "DISABLED", "without the refusal",
+                                                             "without the administrator condition")),
+                           ("CONDITIONAL with its refusal and OTP form DISABLED", prev_asks_nothing, ("DISABLED",))):
+    for kind in kinds:
+        kc = base_realm(PREV); partial(kind)(kc); pmut(kc)
+        was = somebody_meets_factor(kc); gap = []
+        kc.watch = lambda method, p: None if somebody_meets_factor(kc) else gap.append((method, p, kids(kc, M.POST_BROKER)))
+        r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+        check("re-run entra-mfa with the administrators-only sub-flow %s beside a new sub-flow (%s): somebody still meets a "
+              "factor after EVERY write, and it ends current" % (pname, kind),
+              was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
+
+# the administrators-only sub-flow REQUIRED (it still asks) beside an incomplete new sub-flow: the new one is disabled
+# while it's rebuilt, as beside a CONDITIONAL one - it never runs incomplete
+kc = base_realm(PREV); partial("DISABLED")(kc)
+[e for e in kc.flows[M.POST_BROKER] if e["sub"] == PREVIOUS][0]["requirement"] = "REQUIRED"
+early = []; gap = []
+def w(method, p):
+    if not somebody_meets_factor(kc):
+        gap.append((method, p))
+    if not new_one_complete(kc):
+        early.append((method, p, kids(kc, EVERYONE)))
+kc.watch = w
+r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+check("re-run entra-mfa with the administrators-only sub-flow REQUIRED beside an incomplete new one: the new one never runs "
+      "incomplete, somebody always meets a factor, and it ends current",
+      not early and not gap and not isinstance(r, BaseException) and is_current(kc), (len(early), early[:1], len(gap)))
+
 # ---- drift: the WHOLE configuration and every requirement
 def current(tenants=(T1,)):
     kc = base_realm(PREV); quiet(M.post_broker_flow, kc, "entra", T1, list(tenants)); kc.writes.clear(); return kc
