@@ -12,8 +12,8 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
         Microsoft Entra ID as a brokered OIDC provider (alias `entra`), members of the config's entra.memberDomain only. First broker login
         never creates an account and never matches by name or e-mail: it links only to the account whose admin-set
         entra_oid equals the token's oid. Post broker login: every Entra sign-in must also pass Keycloak TOTP -
-        an account with none is asked to enroll one, except an administrator (any realm-management role), who is
-        REFUSED (no enrolment after Entra's single factor) - unless that sign-in's ID token, from a tenant
+        an account with none is meant to be offered enrollment there (expected of Keycloak's OTP form, not yet tested in a post-broker flow), except an administrator
+        (any realm-management role), who is REFUSED (no enrollment after Entra's single factor) - unless that sign-in's ID token, from a tenant
         `entra-mfa` trusts, reports Entra's MFA (amr contains "mfa"); everyone gets the concurrent-session limit. A re-run keeps the trusted tenants as they are.
         Created DISABLED unless --enable. Idempotent.
   idp-admin.py entra-mfa [--show | --trust-tenant <tid>... | --off | --remove-condition]
@@ -218,8 +218,8 @@ def load_admin_config(path):
         for k in e:
             if k not in ("$comment", "mfaTrustedTenants"):
                 text("entra.%s" % k, e[k])
-        # the tenants whose own MFA (the ID token's amr) counts as an administrator's second factor after an Entra
-        # sign-in (entra-mfa): GUIDs only; an empty list (or no key) = never
+        # the tenants whose own MFA (the ID token's amr) counts as the second factor after an Entra sign-in
+        # (entra-mfa): GUIDs only; an empty list (or no key) = never
         mt = e.get("mfaTrustedTenants", [])
         if not isinstance(mt, list) or not all(isinstance(x, str) and GUID_RE.fullmatch(x) for x in mt) or len(set(mt)) != len(mt):
             no("entra.mfaTrustedTenants must be a list of distinct tenant ids (GUIDs)")
@@ -712,9 +712,9 @@ def _place(kc, parent, key, index):
 def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
     """Post broker login. Every identity-provider sign-in whose validated ID token does not vouch for MFA - from
     `alias`, one of `mfa_tenants`, amr containing "mfa"; conditional-stig-idp-mfa-unproven, which fails closed: no
-    tenants = never vouched - meets Keycloak's OTP form: an account with an OTP enters it, one with none is asked to
-    enroll one. An administrator (any realm-management role: stig-extensions' conditional-stig-administrator) with NO
-    enrolled second factor is refused first (stig-admin-second-factor-required), never offered enrolment after the
+    tenants = never vouched - meets Keycloak's OTP form: an account with an OTP enters it; one with none is meant to be
+    offered enrollment there (expected of Keycloak's OTP form, not yet tested in a post-broker flow). An administrator (any realm-management role: stig-extensions' conditional-stig-administrator) with NO
+    enrolled second factor is refused first (stig-admin-second-factor-required), never offered enrollment after the
     provider's single factor. Then the concurrent-session limit, for everyone.
     An earlier shape becomes this one IN PLACE and never weaker: the new sub-flow is built DISABLED, complete, and only
     then made CONDITIONAL, while the administrators-only sub-flow it replaces still runs; that one is deleted last. An
@@ -4701,7 +4701,7 @@ def cmd_entra_mfa(a):
     print("entra-mfa: post broker %s" % flow_shape(kc, POST_BROKER))
     print("entra-mfa: %s" % ("an Entra sign-in from tenant(s) %s whose ID token's amr contains \"mfa\" needs no further second "
                              "factor; anything else (another tenant, no or malformed amr, a guest) meets the OTP form - an administrator "
-                             "with no enrolled factor is refused, anyone else is asked to enroll one" % after[1]
+                             "with no enrolled factor is refused; anyone else with none is meant to be offered enrollment (expected of Keycloak's OTP form, not yet tested in a post-broker flow)" % after[1]
                              if after[1] else "OFF: every Entra sign-in meets the OTP form (an administrator with no enrolled factor is refused)"))
     drift = entra_mfa_report(kc) if not a.trust_tenant and not a.off else []
     for line in drift:

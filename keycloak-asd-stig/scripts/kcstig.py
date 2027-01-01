@@ -1424,7 +1424,7 @@ class Checker:
             stig-admin-second-factor-required and auth-otp-form;
           - every sign-in: beside a nested sub-flow (CONDITIONAL or REQUIRED) holding a REQUIRED administrator
             condition and a REQUIRED stig-admin-second-factor-required, placed BEFORE a REQUIRED auth-otp-form (so an
-            administrator with none is refused before the form could enrol one);
+            administrator with none is refused before the form could enroll one);
         and name only its own provider and well-formed tenant ids accepting amr "mfa". Not used anywhere: na."""
         found, bad = [], []
         for idp in self.kc.api("GET", "/realms/%s/identity-provider/instances" % q(self.realm)) or []:
@@ -1481,7 +1481,7 @@ class Checker:
                 found.append("%s: %d trusted tenant(s), amr %s" % (idp["alias"], len(tenants), amr))
                 bad += ["%s: %s" % (idp["alias"], w) for w in why]
         if not found:
-            self.res("idp.admin_mfa_trust", "na", "no identity provider's MFA stands for an administrator's second factor")
+            self.res("idp.admin_mfa_trust", "na", "no identity provider's MFA stands for the second factor in a post-broker flow")
         else:
             self.res("idp.admin_mfa_trust", not bad, "a trusted tenant's MFA (that sign-in's validated ID token, amr) stands "
                      "for the second factor after a brokered sign-in: %s%s" % (found, ("; problems: %s" % bad) if bad else ""))

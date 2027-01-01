@@ -37,7 +37,7 @@ refuse to run without it, and unknown keys are refused like a typo. Start from
 | `onboarding.operations` | `{"<onboarding client>": [operation, ...]}`: the reviewed allow-list `onboarding-client-setup` applies when `--operations` is not given (`create`, `setup-email`, `disable`, `membership`, and the portal operations `reset-otp`, `reset-password`, `unlock`, `logout`, `link-cac`, `status`, each off unless listed; a portal operation needs stig-extensions capability `admin-api-profile=3`). `guard` and `check-clients` print an `info` line while a client's record differs from it |
 | `onboarding.clientIds` | onboarding clients besides `idp-onboarding`, one per application page (a client has exactly one redirect and origin): `onboarding-client-setup --client-id <id> --redirect-uri <that page's callback> --app <its tree>`. Each is built, recorded and guarded exactly like `idp-onboarding` (drift disables that client alone); `tests/onboarding_live_check.py --client-id <id>` checks one. Never a built-in, an application, a delegate, the hand-off worker or an application's `<app>-user-manager` name; and `onboarding-client-setup` refuses an existing client add-client manages (`stig.created-by=add-client`) or a host client file declares |
 | `entra.memberDomain`, `entra.displayName` | the one UPN domain whose tenant members may sign in through Entra (required by `entra`, or `--member-domain`), and the button label |
-| `entra.mfaTrustedTenants` | tenant ids (GUIDs) whose own MFA counts as an administrator's second factor after an Entra sign-in; `entra-mfa` applies it, `guard` reports drift (`STIG-IDP-MFA-DRIFT`). Absent or `[]`: never (every administrator needs an enrolled second factor or the card) |
+| `entra.mfaTrustedTenants` | tenant ids (GUIDs) whose own MFA counts as the second factor after an Entra sign-in; `entra-mfa` applies it, `guard` reports drift (`STIG-IDP-MFA-DRIFT`). Absent or `[]`: never (every Entra sign-in meets the OTP form) |
 | `smtp.host`, `smtp.port`, `smtp.from`, `smtp.displayName` | defaults for `smtp` (each is otherwise a required option) |
 | `handoffIntake.url` | an application's hand-off intake API (optional section): `GET <url>/handoffs?status=open`, `POST <url>/handoffs/<id>/outcome`. One plain https URL on a DNS name |
 | `handoffIntake.clientId` | the confidential client whose client-credentials token the intake accepts (`azp`); `handoff-worker-setup` creates it |
@@ -52,11 +52,12 @@ After changing `applications`, run `idp-admin.py roles-setup`. To retire an appl
 then `roles-setup --retire-app <client>`: a plain `roles-setup` refuses while the removed application's delegation is
 still live, because its former managers would keep their write power.
 
-## entra-mfa: a tenant's MFA as an administrator's second factor
+## entra-mfa: a tenant's MFA as the second factor
 
-After an Entra sign-in, an administrator (any realm-management role) must give an enrolled TOTP, and one with none is
-refused on the second-factor page - unless `entra-mfa` trusts the tenant and **that sign-in's** validated ID token says
-Entra performed MFA (`amr` contains `mfa`). Off until configured.
+After an Entra sign-in, everyone meets the OTP form: an account with TOTP gives the code; one with none is meant to be
+offered enrollment there (expected of Keycloak's OTP form, not yet tested in a post-broker flow); an administrator (any realm-management role) with none is refused on the
+second-factor page, never offered enrollment - unless `entra-mfa` trusts the tenant and **that sign-in's** validated ID
+token says Entra performed MFA (`amr` contains `mfa`). Off until configured.
 
 - `idp-admin.py entra-mfa` applies `entra.mfaTrustedTenants` from the config; `--show` prints the live setting and any
   drift and changes nothing; `--off` trusts no tenant; `--trust-tenant <tid>` (repeatable) is for a lab.
@@ -69,7 +70,7 @@ Entra performed MFA (`amr` contains `mfa`). Off until configured.
   stored `entra_amr`. `guard --fix` only narrows: requirements restored, the configuration reset to the live tenants
   the config also trusts (never one added), the mapper removed, `entra_amr` cleared.
 - Fails closed: another tenant or provider, a guest, no `amr` or a malformed one, an `acr` alone, no config - the
-  second factor is still required. Non-administrators, password users and card users are not affected.
+  second factor is still required. Password users and card users are not affected.
 - Evidence per sign-in, never stored on the user: the audit line `STIG-ADMIN-SECOND-FACTOR-IDP-MFA accepted|refused
   ... reason=... amr=[...]` and the event details `stig_idp_mfa*`, which `idp-admin.py entra-amr <user>` lists.
 - Entra's v2.0 ID token carries `amr` only when the app registration requests it as an optional claim. When that
