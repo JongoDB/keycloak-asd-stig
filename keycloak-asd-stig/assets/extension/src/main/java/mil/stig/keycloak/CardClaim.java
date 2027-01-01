@@ -193,7 +193,19 @@ final class CardClaim {
 
     /** True when the caller's client is listed in the sign-in client's redeemers attribute. */
     static boolean redeemerAllowed(String redeemers, String callerClientId) {
-        return false;   // red stub
+        return clientAllowed(redeemers, callerClientId);
+    }
+
+    /** The sign-in client a claim in this realm was issued for, when the caller may act for it, else null: claims are
+     *  allowed (the deployment and the realm's switch), the id is well formed, and the caller's client is listed in that
+     *  client's redeemers. A read only; redeem and hold check the claim again under their own lock. */
+    private static String signInClientFor(SingleUseObjectProvider store, String id, String callerClientId, String realmId,
+                                          String realmSwitch, java.util.function.Function<String, String> redeemersOf) {
+        if (!deploymentAllows(env.apply(ALLOWED_ENV)) || !enabled(realmSwitch)) return null;
+        if (store == null || redeemersOf == null || !wellFormed(id) || blank(callerClientId) || blank(realmId)) return null;
+        Map<String, String> seen = store.get(claimKey(id));
+        String client = seen == null || !realmId.equals(seen.get(REALM)) ? null : seen.get(CLIENT);
+        return client != null && redeemerAllowed(redeemersOf.apply(client), callerClientId) ? client : null;
     }
 
     /** Redeem once for a caller acting through callerClientId: the notes when claims are allowed (the deployment, and the
@@ -202,12 +214,14 @@ final class CardClaim {
      *  null, and a refused caller leaves the claim in place. */
     static Map<String, String> redeemFor(SingleUseObjectProvider store, String id, String callerClientId, String realmId,
                                          String realmSwitch, java.util.function.Function<String, String> redeemersOf) {
-        return null;   // red stub
+        String client = signInClientFor(store, id, callerClientId, realmId, realmSwitch, redeemersOf);
+        return client == null ? null : redeem(store, id, client, realmId);
     }
 
     /** Hold for a caller acting through callerClientId, on the same terms as {@link #redeemFor}. */
     static boolean holdFor(SingleUseObjectProvider store, String id, String callerClientId, String realmId,
                            String realmSwitch, java.util.function.Function<String, String> redeemersOf) {
-        return false;   // red stub
+        String client = signInClientFor(store, id, callerClientId, realmId, realmSwitch, redeemersOf);
+        return client != null && hold(store, id, client, realmId);
     }
 }
