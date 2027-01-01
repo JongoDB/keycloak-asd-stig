@@ -666,7 +666,8 @@ def fix_idp_mfa(kc, alias, tenants):
     if sub:
         r = sub[0].get("requirement")
         if stopped and r != "REQUIRED":
-            put(POST_BROKER, sub[0], "REQUIRED", "the sub-flow (the provider-MFA condition is DISABLED)")
+            why = "DISABLED" if any(e.get("providerId") == IDP_MFA_COND for e in kids) else "deleted"
+            put(POST_BROKER, sub[0], "REQUIRED", "the sub-flow (the provider-MFA condition is %s)" % why)
         elif r not in ("CONDITIONAL", "REQUIRED"):
             put(POST_BROKER, sub[0], "CONDITIONAL", "the sub-flow")
     for e in kids:
