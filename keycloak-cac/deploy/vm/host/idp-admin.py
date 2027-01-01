@@ -691,7 +691,8 @@ def fix_idp_mfa(kc, alias, tenants):
 
 def _previous_asks(kc, top):
     """The administrators-only sub-flow still asks for a second factor: present, CONDITIONAL with an enabled condition
-    (or REQUIRED), and holding a REQUIRED refusal or OTP form."""
+    (or REQUIRED), and holding a REQUIRED OTP form. Its refusal doesn't count: stig-admin-second-factor-required passes
+    everyone but an administrator with no factor, and asks nobody for one."""
     for e in top:
         if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_PREVIOUS:
             r = e.get("requirement")
@@ -699,7 +700,7 @@ def _previous_asks(kc, top):
                 return False
             kids = [(_key(x), x.get("requirement")) for x in _own(kc, POST_BROKER_PREVIOUS) or []]
             gated = r == "REQUIRED" or any(k.startswith("conditional-") and q != "DISABLED" for k, q in kids)
-            return gated and any(k in (ADMIN_GATE, OTP_FORM) and q == "REQUIRED" for k, q in kids)
+            return gated and (OTP_FORM, "REQUIRED") in kids
     return False
 
 def _sub_complete(kc):
@@ -740,10 +741,10 @@ def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
     # FIRST, before any other write: an existing new sub-flow that isn't complete (a rollback with an earlier tool
     # empties it but leaves it CONDITIONAL) is DISABLED while it's rebuilt - but ONLY while the administrators-only
     # sub-flow still asks for a factor beside it (_previous_asks: CONDITIONAL with an enabled condition, or REQUIRED,
-    # and a REQUIRED refusal or OTP form; Keycloak ignores an ALTERNATIVE one beside REQUIRED siblings). Otherwise -
-    # it's gone (after the migration), ALTERNATIVE, DISABLED or emptied by a console edit - the new sub-flow may be the
-    # only one asking, so it keeps its requirement: every rebuild write only adds to it. A complete one always keeps
-    # running.
+    # and a REQUIRED OTP form - the refusal alone asks nobody; Keycloak ignores an ALTERNATIVE sub-flow beside REQUIRED
+    # siblings). Otherwise - it's gone (after the migration), or ALTERNATIVE, DISABLED or emptied by a console edit -
+    # the new sub-flow may be the only one asking, so it keeps its requirement: every rebuild write only adds to it. A
+    # complete one always keeps running.
     if any(f["alias"] == POST_BROKER for f in kc.api("GET", "/authentication/flows")):
         top = _own(kc, POST_BROKER)
         for e in top:
