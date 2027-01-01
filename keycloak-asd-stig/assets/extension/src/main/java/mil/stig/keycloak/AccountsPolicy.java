@@ -362,6 +362,15 @@ final class AccountsPolicy {
         if (n.isEmpty() || n.length() > 300 || n.indexOf('<') >= 0 || n.indexOf('>') >= 0) return null;
         return n;
     }
+    /** A create's "cardClaim" (the id a card claim page handed the application, in place of the card's number): why it
+     *  is refused, as the 400's text, or null when there is none or it may go on to be redeemed. Only with signIn "cac",
+     *  never together with "edipi", and only a well-formed id. */
+    static String cardClaimRefusal(Object cardClaim, Object edipi, java.util.List<String> methods) {
+        return null;   // red stub
+    }
+    /** The 410 of a create or hold whose claim cannot be used: one message for every cause (expired, unknown, another
+     *  realm, a caller that does not redeem for the claim's client, claims off), never saying whether a claim existed. */
+    static final String CLAIM_GONE = "the card proof has expired: ask the person to present their card again";
     /** The 409 of a card create: one message whichever of username, e-mail address or card is taken. */
     static final String CARD_CONFLICT = "username, e-mail address or card already in use";
     /** The rate window in seconds: a sliding hour (a slot frees itself this long after it was claimed). */

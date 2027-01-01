@@ -74,6 +74,10 @@ public final class CardClaimTest {
     static boolean quietly(Supplier<Boolean> check) {
         try { return check.get(); } catch (RuntimeException e) { return false; }
     }
+    /** The same for a call that returns notes: an exception reads as no notes. */
+    static Map<String, String> quietlyNotes(Supplier<Map<String, String>> call) {
+        try { return call.get(); } catch (RuntimeException e) { return null; }
+    }
 
     /** A well-formed claim id for case i: 40 letters and a 3-digit number. */
     static String idOf(int i) { return "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD" + String.format("%03d", i); }
@@ -288,6 +292,85 @@ public final class CardClaimTest {
         CardClaim.hold(so19, ID1, "app-one", "r1");
         t("number: no store key contains the card's number", s19.notes.keySet().stream().noneMatch(k -> k.contains("1234567890")), true);
 
+        // ---- a create's cardClaim (stig-accounts' input rule): only with signIn cac, never with edipi, a well-formed id
+        java.util.List<String> cac = java.util.List.of("cac");
+        t("cardClaim: absent is no refusal", AccountsPolicy.cardClaimRefusal(null, null, cac) == null, true);
+        t("cardClaim: a well-formed id with signIn cac goes on", AccountsPolicy.cardClaimRefusal(ID1, null, cac) == null, true);
+        t("cardClaim: together with edipi is refused", AccountsPolicy.cardClaimRefusal(ID1, "1234567890", cac) != null, true);
+        t("cardClaim: together with an empty edipi is refused", AccountsPolicy.cardClaimRefusal(ID1, "", cac) != null, true);
+        String both = AccountsPolicy.cardClaimRefusal(ID1, "1234567890", cac);
+        t("cardClaim: that refusal names both fields", both != null && both.contains("cardClaim") && both.contains("edipi"), true);
+        t("cardClaim: that refusal never echoes the number or the id", both != null && (both.contains("1234567890") || both.contains(ID1)), false);
+        t("cardClaim: a number in place of a string is refused", AccountsPolicy.cardClaimRefusal(42, null, cac) != null, true);
+        t("cardClaim: with signIn password is refused", AccountsPolicy.cardClaimRefusal(ID1, null, java.util.List.of("password")) != null, true);
+        t("cardClaim: with signIn entra is refused", AccountsPolicy.cardClaimRefusal(ID1, null, java.util.List.of("entra")) != null, true);
+        t("cardClaim: with [entra, cac] is refused", AccountsPolicy.cardClaimRefusal(ID1, null, java.util.List.of("entra", "cac")) != null, true);
+        t("cardClaim: with [cac, password] is refused", AccountsPolicy.cardClaimRefusal(ID1, null, java.util.List.of("cac", "password")) != null, true);
+        t("cardClaim: with no sign-in methods is refused", AccountsPolicy.cardClaimRefusal(ID1, null, null) != null, true);
+        t("cardClaim: a short id is refused", AccountsPolicy.cardClaimRefusal("AAAA", null, cac) != null, true);
+        t("cardClaim: an id with a space in it is refused", AccountsPolicy.cardClaimRefusal(ID1.substring(1) + " ", null, cac) != null, true);
+        t("cardClaim: a blank id is refused", AccountsPolicy.cardClaimRefusal("  ", null, cac) != null, true);
+
+        // ---- redeeming and holding through a redeemer: the sign-in client names the clients whose callers act for it
+        t("redeemers: a listed caller client is allowed", CardClaim.redeemerAllowed("app-one-admin, app-one-onboard", "app-one-onboard"), true);
+        t("redeemers: an unlisted caller client is refused", CardClaim.redeemerAllowed("app-one-admin", "app-two-admin"), false);
+        t("redeemers: no attribute refuses every caller", CardClaim.redeemerAllowed(null, "app-one-admin"), false);
+        t("redeemers: an empty attribute refuses every caller", CardClaim.redeemerAllowed("", "app-one-admin"), false);
+        t("redeemers: a prefix of a listed id is refused", CardClaim.redeemerAllowed("app-one-admin", "app-one"), false);
+        t("redeemers: a blank caller is refused", CardClaim.redeemerAllowed("app-one-admin, ,x", " "), false);
+        java.util.function.Function<String, String> redeemersOf = c -> "app-one".equals(c) ? "app-one-admin" : null;
+        Store s20 = new Store();
+        SingleUseObjectProvider so20 = s20.provider();
+        CardClaim.issue(so20, CARD_A, notes("1234567890", "app-one"), ids(ID1), "src-a");
+        t("redeemFor: the sign-in client's redeemer gets the card's number",
+                "1234567890".equals(edipi(quietlyNotes(() -> CardClaim.redeemFor(so20, ID1, "app-one-admin", "r1", "true", redeemersOf)))), true);
+        t("redeemFor: once only: a second redeem gets nothing",
+                quietlyNotes(() -> CardClaim.redeemFor(so20, ID1, "app-one-admin", "r1", "true", redeemersOf)) == null, true);
+        t("redeemFor: and the claim is gone for its own client too", CardClaim.redeem(so20, ID1, "app-one", "r1") == null, true);
+        String[][] refusedCases = {
+                {"a caller that is not a redeemer", "app-two-admin", "r1", "true"},
+                {"the sign-in client itself, not listed as a redeemer", "app-one", "r1", "true"},
+                {"another realm", "app-one-admin", "r2", "true"},
+                {"claims switched off in the realm", "app-one-admin", "r1", "false"},
+                {"no switch in the realm", "app-one-admin", "r1", null}};
+        for (String[] c : refusedCases) {
+            Store sr = new Store();
+            SingleUseObjectProvider sor = sr.provider();
+            CardClaim.issue(sor, CARD_A, notes("1234567890", "app-one"), ids(ID1), "src-a");
+            t("redeemFor: refused for " + c[0], quietlyNotes(() -> CardClaim.redeemFor(sor, ID1, c[1], c[2], c[3], redeemersOf)) == null, true);
+            t("holdFor: refused for " + c[0], quietly(() -> !CardClaim.holdFor(sor, ID1, c[1], c[2], c[3], redeemersOf)), true);
+            t("  ... and the claim is still there for its redeemer",
+                    "1234567890".equals(edipi(quietlyNotes(() -> CardClaim.redeemFor(sor, ID1, "app-one-admin", "r1", "true", redeemersOf)))), true);
+        }
+        Store s21 = new Store();
+        SingleUseObjectProvider so21 = s21.provider();
+        CardClaim.issue(so21, CARD_A, notes("1234567890", "app-gone"), ids(ID1), "src-a");
+        t("redeemFor: a claim whose sign-in client no longer exists is refused",
+                quietlyNotes(() -> CardClaim.redeemFor(so21, ID1, "app-one-admin", "r1", "true", c -> null)) == null, true);
+        t("redeemFor: an unknown id is refused", quietlyNotes(() -> CardClaim.redeemFor(so21, ID2, "app-one-admin", "r1", "true", redeemersOf)) == null, true);
+        t("redeemFor: a malformed id is refused", quietlyNotes(() -> CardClaim.redeemFor(so21, "AAAA", "app-one-admin", "r1", "true", redeemersOf)) == null, true);
+        Store s22 = new Store();
+        SingleUseObjectProvider so22 = s22.provider();
+        CardClaim.issue(so22, CARD_A, notes("1234567890", "app-one"), ids(ID1), "src-a");   // issued while claims are allowed
+        CardClaim.env = k -> CardClaim.ALLOWED_ENV.equals(k) ? "false" : null;
+        t("redeemFor: refused where the deployment says \"false\"", quietlyNotes(() -> CardClaim.redeemFor(so22, ID1, "app-one-admin", "r1", "true", redeemersOf)) == null, true);
+        t("holdFor: refused where the deployment says \"false\"", quietly(() -> !CardClaim.holdFor(so22, ID1, "app-one-admin", "r1", "true", redeemersOf)), true);
+        CardClaim.env = k -> null;
+        t("  ... and the claim is still there once the deployment allows claims",
+                "1234567890".equals(edipi(quietlyNotes(() -> CardClaim.redeemFor(so22, ID1, "app-one-admin", "r1", "true", redeemersOf)))), true);
+        Store s23 = new Store();
+        SingleUseObjectProvider so23 = s23.provider();
+        CardClaim.issue(so23, CARD_A, notes("1234567890", "app-one"), ids(ID1), "src-a");
+        t("holdFor: the redeemer may hold the claim", quietly(() -> CardClaim.holdFor(so23, ID1, "app-one-admin", "r1", "true", redeemersOf)), true);
+        s23.now = 1800;
+        t("holdFor: and it is still redeemable at 1800 s",
+                "1234567890".equals(edipi(quietlyNotes(() -> CardClaim.redeemFor(so23, ID1, "app-one-admin", "r1", "true", redeemersOf)))), true);
+        Store s24 = new Store();
+        SingleUseObjectProvider so24 = s24.provider();
+        CardClaim.issue(so24, CARD_A, notes("1234567890", "app-one"), ids(ID1), "src-a");
+        CardClaim.holdFor(so24, ID1, "app-two-admin", "r1", "true", redeemersOf);
+        s24.now = 1800;
+        t("holdFor: a refused hold does not extend the claim (gone at 1800 s)", CardClaim.redeem(so24, ID1, "app-one", "r1") == null, true);
         System.out.printf("%n%d/%d passed%n", run - failed, run);
         System.exit(failed == 0 ? 0 : 1);
     }

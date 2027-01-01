@@ -186,4 +186,28 @@ final class CardClaim {
             store.remove(claimLock(id));
         }
     }
+
+    /** The sign-in client's attribute naming, by exact client id, the clients whose callers may redeem and hold that
+     *  client's claims (comma separated). Set by the IdP's operators; absent means no one may. */
+    static final String REDEEMERS = "stig.card-claim.redeemers";
+
+    /** True when the caller's client is listed in the sign-in client's redeemers attribute. */
+    static boolean redeemerAllowed(String redeemers, String callerClientId) {
+        return false;   // red stub
+    }
+
+    /** Redeem once for a caller acting through callerClientId: the notes when claims are allowed (the deployment, and the
+     *  realm's switch realmSwitch), the claim was issued in this realm, and the caller's client is a redeemer of the claim's
+     *  sign-in client (redeemersOf gives a client id's redeemers attribute, or null when there is no such client); else
+     *  null, and a refused caller leaves the claim in place. */
+    static Map<String, String> redeemFor(SingleUseObjectProvider store, String id, String callerClientId, String realmId,
+                                         String realmSwitch, java.util.function.Function<String, String> redeemersOf) {
+        return null;   // red stub
+    }
+
+    /** Hold for a caller acting through callerClientId, on the same terms as {@link #redeemFor}. */
+    static boolean holdFor(SingleUseObjectProvider store, String id, String callerClientId, String realmId,
+                           String realmSwitch, java.util.function.Function<String, String> redeemersOf) {
+        return false;   // red stub
+    }
 }
