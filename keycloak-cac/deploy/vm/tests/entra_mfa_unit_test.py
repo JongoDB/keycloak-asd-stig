@@ -151,9 +151,10 @@ def admin_still_strict(kc):
     an enrolled one: the previous administrators-only sub-flow intact, or the new shape intact"""
     top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
     if top.get(PREVIOUS) == "CONDITIONAL":
-        k = kids(kc, PREVIOUS)      # as before this change: a condition left (one fewer runs it for MORE sign-ins), a factor required
-        if any(x.startswith("conditional-") and r != "DISABLED" for x, r in k) and \
-                any(x in ("stig-admin-second-factor-required", "auth-otp-form") and r == "REQUIRED" for x, r in k):
+        k = kids(kc, PREVIOUS)      # as before this change: a condition left (one fewer runs it for MORE sign-ins), the OTP form
+        # REQUIRED - the refusal alone asks nobody: it passes an administrator who holds a factor and everyone else
+        # (AdminSecondFactorRequiredAuthenticatorFactory.java, authenticate(): success() when !isAdministrator || hasSecondFactor)
+        if any(x.startswith("conditional-") and r != "DISABLED" for x, r in k) and ("auth-otp-form", "REQUIRED") in k:
             return True
     if top.get(EVERYONE) in ("CONDITIONAL", "REQUIRED"):
         k = kids(kc, EVERYONE); a = dict(kids(kc, ADMINS))
@@ -271,8 +272,11 @@ for name, sk, extra in (("the previous shape (an administrators-only sub-flow)",
 
 # ---- a re-run after the migration, from a console drift: somebody must meet a factor after every write
 def somebody_meets_factor(kc):
-    """True if a sign-in whose token does not vouch for MFA still meets a second factor: a running sub-flow (the
-    previous administrators-only one, or the new one) with an enabled condition, or REQUIRED, that requires a factor"""
+    """True if a sign-in whose token does not vouch for MFA is still asked for a second factor: a running sub-flow (the
+    previous administrators-only one, or the new one) with an enabled condition, or REQUIRED, that holds a REQUIRED OTP
+    form. The refusal alone asks nobody: it passes everyone but an administrator with no factor
+    (AdminSecondFactorRequiredAuthenticatorFactory.java, authenticate(): context.success() when user == null,
+    !isAdministrator or hasSecondFactor), so it is not counted."""
     top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
     for sub in (PREVIOUS, EVERYONE):
         r = top.get(sub)
@@ -280,7 +284,7 @@ def somebody_meets_factor(kc):
             continue
         k = kids(kc, sub)
         gated = r == "REQUIRED" or any(x.startswith("conditional-") and q != "DISABLED" for x, q in k)
-        if gated and any(x in ("stig-admin-second-factor-required", "auth-otp-form") and q == "REQUIRED" for x, q in k):
+        if gated and ("auth-otp-form", "REQUIRED") in k:
             return True
     return False
 
@@ -349,6 +353,34 @@ for pname, pmut, kinds in (("ALTERNATIVE", prev_alternative, ("after the OTP for
         check("re-run entra-mfa with the administrators-only sub-flow %s beside a new sub-flow (%s): somebody still meets a "
               "factor after EVERY write, and it ends current" % (pname, kind),
               was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
+
+# the administrators-only sub-flow's OTP form DISABLED, deleted or ALTERNATIVE (its refusal kept REQUIRED), beside each
+# of four incomplete new sub-flows: the refusal asks nobody, so the new one is the only one asking and must not be
+# disabled while it's rebuilt
+def prev_otp(how):
+    def mut(k):
+        if how == "deleted":
+            k.flows[PREVIOUS] = [e for e in k.flows[PREVIOUS] if e["providerId"] != "auth-otp-form"]
+        else:
+            [e for e in k.flows[PREVIOUS] if e["providerId"] == "auth-otp-form"][0]["requirement"] = how
+    return mut
+for how in ("DISABLED", "deleted", "ALTERNATIVE"):
+    for kind in ("after the OTP form", "DISABLED", "without the refusal", "without the administrator condition"):
+        kc = base_realm(PREV); partial(kind)(kc); prev_otp(how)(kc)
+        was = somebody_meets_factor(kc); gap = []
+        kc.watch = lambda method, p: None if somebody_meets_factor(kc) else gap.append((method, p, kids(kc, M.POST_BROKER)))
+        r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+        check("re-run entra-mfa with the administrators-only sub-flow's OTP form %s (refusal kept) beside a new sub-flow (%s): "
+              "somebody is still asked for a factor after EVERY write, and it ends current" % (how, kind),
+              was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
+kc = base_realm(PREV); partial("DISABLED")(kc); prev_otp("DISABLED")(kc)
+[e for e in kc.flows[M.POST_BROKER] if e["sub"] == PREVIOUS][0]["requirement"] = "REQUIRED"
+was = somebody_meets_factor(kc); gap = []
+kc.watch = lambda method, p: None if somebody_meets_factor(kc) else gap.append((method, p, kids(kc, M.POST_BROKER)))
+r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+check("re-run entra-mfa with the administrators-only sub-flow REQUIRED but its OTP form DISABLED, beside an incomplete new "
+      "one: somebody is still asked for a factor after EVERY write, and it ends current",
+      was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
 
 # the administrators-only sub-flow REQUIRED (it still asks) beside an incomplete new sub-flow: the new one is disabled
 # while it's rebuilt, as beside a CONDITIONAL one - it never runs incomplete
