@@ -333,9 +333,14 @@ def prev_asks_nothing(k):
     for e in k.flows[PREVIOUS]:
         if e["providerId"] in ("stig-admin-second-factor-required", "auth-otp-form"):
             e["requirement"] = "DISABLED"
+def prev_no_condition(k):
+    for e in k.flows[PREVIOUS]:
+        if (e["providerId"] or "").startswith("conditional-"):
+            e["requirement"] = "DISABLED"
 for pname, pmut, kinds in (("ALTERNATIVE", prev_alternative, ("after the OTP form", "DISABLED", "without the refusal",
                                                              "without the administrator condition")),
-                           ("CONDITIONAL with its refusal and OTP form DISABLED", prev_asks_nothing, ("DISABLED",))):
+                           ("CONDITIONAL with its refusal and OTP form DISABLED", prev_asks_nothing, ("DISABLED",)),
+                           ("CONDITIONAL with every condition DISABLED (so it is skipped)", prev_no_condition, ("DISABLED",))):
     for kind in kinds:
         kc = base_realm(PREV); partial(kind)(kc); pmut(kc)
         was = somebody_meets_factor(kc); gap = []
