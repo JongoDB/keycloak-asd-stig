@@ -294,6 +294,17 @@ for name, mut in (("the administrator condition deleted from the nested sub-flow
     check("re-run entra-mfa after the migration, %s: somebody still meets a factor after EVERY write, and it ends current" % name,
           was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
 
+# the administrators-only sub-flow still present but DISABLED (a console edit), beside an incomplete new sub-flow that
+# runs: the new one is then the only one asking for a factor, so the re-run must not disable it either
+kc = base_realm(PREV); partial("DISABLED")(kc)
+[e for e in kc.flows[M.POST_BROKER] if e["sub"] == PREVIOUS][0]["requirement"] = "DISABLED"
+was = somebody_meets_factor(kc); gap = []
+kc.watch = lambda method, p: None if somebody_meets_factor(kc) else gap.append((method, p, kids(kc, M.POST_BROKER)))
+r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+check("re-run entra-mfa with the administrators-only sub-flow DISABLED beside an incomplete new one: somebody still "
+      "meets a factor after EVERY write, and it ends current", was and not gap and not isinstance(r, BaseException) and is_current(kc),
+      (was, len(gap), gap[:1]))
+
 # ---- drift: the WHOLE configuration and every requirement
 def current(tenants=(T1,)):
     kc = base_realm(PREV); quiet(M.post_broker_flow, kc, "entra", T1, list(tenants)); kc.writes.clear(); return kc
