@@ -22,6 +22,10 @@ idp-admin.example.json beside this script for every key). Commands that talk to 
         malformed amr, a guest, no config - the second factor is still required. Per sign-in, never stored on the
         user; audit line STIG-ADMIN-SECOND-FACTOR-IDP-MFA accepted|refused, event details stig_idp_mfa*. Removes the
         retired `amr evidence` mapper. guard reports drift from the config (STIG-IDP-MFA-DRIFT, exit 2).
+  idp-admin.py entra-show [--alias entra] [--json]
+        READ-ONLY: the provider (its own fields and the non-secret settings in ENTRA_SHOW_SETTINGS; every other
+        setting by name only), its mappers (name, type, sync mode) and its post-broker flow (every execution, with
+        its configuration's key names only). GET only, no lock, no file written: for the before-and-after of a change.
   idp-admin.py add-client <file.json|-> [--dry-run] [--secret-to F | --secret-to-keyvault V/N] [--repo R]
         [--inheritance-statement OUT] [--host idp-host]
         register or update ONE client live through the admin API - no restart - rendered by the running image's own
@@ -314,7 +318,7 @@ ALLOWLIST = "/srv/idp/state/admins.json"      # root-only: the VETTED administra
 LOCK = os.environ.get("IDP_ADMIN_LOCK") or os.path.join(os.path.dirname(STATE), "idp-admin.lock")
 LOCK_WAIT_GUARD = 480        # seconds: under the guard timer's 10-minute interval (a guard run takes about a minute)
 LOCK_WAIT_OPERATOR = 300
-READ_ONLY_COMMANDS = {"cmd_cert_check", "cmd_check_clients", "cmd_inheritance_statement"}   # no write of any kind
+READ_ONLY_COMMANDS = {"cmd_cert_check", "cmd_check_clients", "cmd_inheritance_statement", "cmd_entra_show"}   # no write of any kind
 HOST_COMMANDS = {"cmd_add_client", "cmd_check_clients"}     # --host: run on the IdP host over ssh, which takes the lock there
 
 class LockBusy(Exception):
@@ -443,6 +447,15 @@ class KC:
         if st not in ok:
             sys.exit("%s %s -> HTTP %s %s" % (method, path, st, data[:300]))
         return json.loads(data) if data.strip() else None
+
+class ReadOnlyKC:
+    """An admin client that sends GET requests only: any other method is refused before anything is sent."""
+    def __init__(self, kc):
+        self._kc = kc
+    def api(self, method, path, obj=None, **kw):
+        if method != "GET":
+            raise SystemExit("REFUSED: %s %s through a read-only admin client; nothing was sent" % (method, path))
+        return self._kc.api(method, path, obj, **kw)
 
 def q(s):
     return urllib.parse.quote(s, safe="")
@@ -4667,6 +4680,57 @@ def entra_mfa_report(kc, fix=False):
         out += ["STIG-IDP-MFA-DRIFT still: %s" % x[len("STIG-IDP-MFA-DRIFT "):] for x in look()]
     return out
 
+# the provider settings entra-show prints with their values: none of them is a secret. Every other setting is printed
+# by name only, so a secret - or a setting added later - never is.
+ENTRA_SHOW_SETTINGS = ("issuer", "clientId", "authorizationUrl", "tokenUrl", "jwksUrl", "userInfoUrl", "logoutUrl",
+                       "clientAuthMethod", "defaultScope", "syncMode", "pkceEnabled", "filteredByClaim", "claimFilterName")
+
+def entra_show(kc, alias="entra"):
+    """What entra-show prints, as one dict: the provider, its mappers, its post-broker flow. None: no such provider."""
+    p = kc.api("GET", "/identity-provider/instances/%s" % q(alias), ok404=True)
+    if not p:
+        return None
+    cfg = p.get("config") or {}
+    prov = {k: p.get(k) for k in ("alias", "providerId", "enabled", "hideOnLogin", "firstBrokerLoginFlowAlias",
+                                  "postBrokerLoginFlowAlias")}
+    prov["settings"] = {k: cfg[k] for k in ENTRA_SHOW_SETTINGS if k in cfg}
+    prov["otherSettingNames"] = sorted(k for k in cfg if k not in ENTRA_SHOW_SETTINGS)
+    maps = [{"name": m.get("name"), "type": m.get("identityProviderMapper"), "syncMode": (m.get("config") or {}).get("syncMode")}
+            for m in kc.api("GET", "/identity-provider/instances/%s/mappers" % q(alias)) or []]
+    flow = {"alias": p.get("postBrokerLoginFlowAlias"), "executions": []}
+    if flow["alias"]:
+        for e in kc.api("GET", "/authentication/flows/%s/executions" % q(flow["alias"]), ok404=True) or []:
+            keys = []
+            if e.get("authenticationConfig"):
+                c = kc.api("GET", "/authentication/config/%s" % q(e["authenticationConfig"]), ok404=True) or {}
+                keys = sorted((c.get("config") or {}).keys())
+            flow["executions"].append({"level": e.get("level", 0), "index": e.get("index"),
+                                       "name": e.get("providerId") or e.get("displayName"), "requirement": e.get("requirement"),
+                                       "subFlow": bool(e.get("authenticationFlow")), "configKeys": keys})
+    return {"provider": prov, "mappers": maps, "flow": flow}
+
+def cmd_entra_show(a):
+    """READ-ONLY: the provider, its mappers and its post-broker flow, without a secret or any other configuration value
+    outside ENTRA_SHOW_SETTINGS. GET only (ReadOnlyKC), no lock (READ_ONLY_COMMANDS), no file written."""
+    d = entra_show(ReadOnlyKC(KC()), a.alias)
+    if d is None:
+        print("entra-show: no identity provider %r" % a.alias, file=sys.stderr); sys.exit(1)
+    if a.json:
+        print(json.dumps(d, indent=1, sort_keys=True)); return
+    p = d["provider"]
+    print("provider %s (%s): enabled=%s hideOnLogin=%s first-broker=%r post-broker=%r" % (
+        p["alias"], p["providerId"], p["enabled"], p["hideOnLogin"], p["firstBrokerLoginFlowAlias"], p["postBrokerLoginFlowAlias"]))
+    for k, v in sorted(p["settings"].items()):
+        print("  %s = %s" % (k, v))
+    print("  other settings (names only): %s" % (", ".join(p["otherSettingNames"]) or "none"))
+    print("mappers (%d):" % len(d["mappers"]))
+    for m in d["mappers"]:
+        print("  %s  [%s, %s]" % (m["name"], m["type"], m["syncMode"]))
+    print("post-broker flow %r (%d executions):" % (d["flow"]["alias"], len(d["flow"]["executions"])))
+    for e in d["flow"]["executions"]:
+        print("  %s%s %s%s%s" % ("  " * e["level"], e["requirement"], e["name"], " (sub-flow)" if e["subFlow"] else "",
+                                 "  config keys: %s" % ", ".join(e["configKeys"]) if e["configKeys"] else ""))
+
 def cmd_entra_mfa(a):
     """Whose MFA counts as the second factor after an Entra sign-in: the tenants in the config's
     entra.mfaTrustedTenants (or --trust-tenant, for a lab; --off for none). Rebuilds the post-broker sub-flow into
@@ -6244,6 +6308,9 @@ def build_parser():
     em.add_argument("--remove-condition", action="store_true",
                     help="rollback: delete the condition itself (before running an image without stig-extensions' provider for it)")
     em.set_defaults(fn=cmd_entra_mfa)
+    es = sp.add_parser("entra-show", help="READ-ONLY: the Entra provider, its mappers and its post-broker flow (no secrets)")
+    es.add_argument("--alias", default="entra"); es.add_argument("--json", action="store_true")
+    es.set_defaults(fn=cmd_entra_show)
     ul = sp.add_parser("user-unlock"); ul.add_argument("username"); ul.set_defaults(fn=cmd_user_unlock)
     lo = sp.add_parser("user-logout"); lo.add_argument("username"); lo.set_defaults(fn=cmd_user_logout)
     d = sp.add_parser("user-delete"); d.add_argument("username"); d.set_defaults(fn=cmd_user_delete)

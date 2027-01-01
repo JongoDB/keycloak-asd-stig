@@ -68,8 +68,8 @@ def unfiltered_prints(path):
     """Line numbers in run_e2e.py where unfiltered text may reach the log. It names at least these forms:
       - a subprocess.run or subprocess.Popen, spelled so, given neither capture_output nor both stdout= and stderr=
         (only that each keyword is given is checked), except a list command whose first three elements are the
-        constants "docker", "run" and "-d", which prints only the new container's id when it succeeds; docker's own
-        messages (a pull, a failure) still print;
+        constants "docker", "run" and "-d": a detached run prints only the new container's id; docker's own messages (a
+        pull, a failure) still print;
       - a call named run or Popen, however it was imported, whose list command names docker and logs, given neither
         capture_output nor stdout=;
       - a print() whose positional arguments, or a raise whose exception, hold anywhere inside them a process's
@@ -88,7 +88,8 @@ def unfiltered_prints(path):
     for loop's target, text stored in an attribute or a container, a function's arguments or return value, a print's
     keyword arguments (end=, sep=), a raise's from cause, sys.stdout.write, logging, warnings, assert, a response's
     .content, and, for capture, an aliased subprocess run that isn't a docker logs, an aliased docker logs given
-    stdout= alone, and capture_output=False or stderr=None written out (each counts as given).
+    stdout= alone, capture_output=False or stderr=None written out (each counts as given), and a later flag that
+    undoes -d (["docker", "run", "-d", "--detach=false", img] counts as detached).
     It also names some harmless forms, failing closed; for example: any expression in a print's positional arguments
     that holds such text (print(len(r.stdout))), and an index inside a filter call's first argument
     (filter_log_lines(d["log"])).

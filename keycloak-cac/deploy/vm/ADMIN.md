@@ -15,7 +15,7 @@ certificate verified for the public host name), as the `stig-automation` service
 | Delegated administration (FGAP v2) | `roles-setup [--retire-app]`, `delegate-setup`, `delegate-client-setup`, `delegate-test-twin`, `delegation-rollback`, `onboarding-client-setup` |
 | Clients | `add-client`, `check-clients`, `client-secret`, `client-delete`, `role-delete`, `inheritance-statement` |
 | Hand-off intake | `handoff-worker-setup [--rotate-secret]`, `handoffs [list]`, `handoffs done\|refused <id> [--note ...]` |
-| Realm | `entra [--endpoint v1\|v2]`, `entra-mfa [--show]`, `smtp`, `cert-check` |
+| Realm | `entra [--endpoint v1\|v2]`, `entra-mfa [--show]`, `entra-show [--json]`, `smtp`, `cert-check` |
 
 ## Per-deployment configuration
 
@@ -76,6 +76,14 @@ token says Entra performed MFA (`amr` contains `mfa`). Off until configured.
 - Entra's v2.0 ID token carries `amr` only when the app registration requests it as an optional claim. When that
   cannot be changed, `entra --endpoint v1` brokers Entra's v1.0 endpoints, whose ID tokens always carry `amr` (and the
   UPN as `upn`; the mappers and the member filter follow). A re-run keeps the live endpoint; `--endpoint v2` goes back.
+
+## entra-show: what the Entra provider looks like now (read-only)
+
+`idp-admin.py entra-show [--alias entra] [--json]` prints the provider (its own fields and the values of the
+non-secret settings in `ENTRA_SHOW_SETTINGS`; every other setting by name only), its mappers (name, type and sync mode)
+and its post-broker flow (every execution in order, with its configuration's key names only). It runs without the
+one-at-a-time lock, sends GET requests only (through an admin client that refuses anything else), and writes no file.
+`--json` is for saving a before and an after of a change and comparing them.
 
 `invite --entra-oid` (not an administrator) creates the account with the terms only - no password, no TOTP, no
 set-up e-mail - as stig-accounts' Entra invites: the person signs in with Microsoft Entra.

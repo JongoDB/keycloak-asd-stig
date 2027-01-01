@@ -58,13 +58,13 @@ FIX
 docker run --rm "$IMG" sh -c 'cat /f'
 x=$(docker run --rm "$IMG" ls); echo "x: $x"
 docker run --rm "$IMG" true >/dev/null 2>&1
-docker run --rm "$IMG" cat /f | filter_log_lines
+docker run --rm "$IMG" cat /f 2>&1 | filter_log_lines
 docker run --rm "$IMG" \
-  cat /f | filter_log_lines
+  cat /f 2>&1 | filter_log_lines
 docker run --rm "$IMG" \
   cat /f
 S=$(docker run --rm "$IMG" -c 'for f in x; do
-  echo "$f"; done' | sort)
+  echo "$f"; done' 2>&1 | sort)
 echo "S: $S"
 s=$(docker logs "$N" 2>&1)
 bad "a: $(printf '%s\n' "${s::90}" | filter_log_lines)"
@@ -73,7 +73,7 @@ bad "c: $(printf '%.90s\n' "$s" | filter_log_lines)"
 c=${s:0:90}; bad "d: $(printf '%s\n' "$c" | filter_log_lines)"
 bad "e: $(printf '%s\n' "$s" | filter_log_lines)"
 T2=$(docker run --rm "$IMG" -c 'for f in x; do
-  echo "$f"; done' | sort)
+  echo "$f"; done' 2>&1 | sort)
 echo "T2: $(printf '%s\n' "$T2" | filter_log_lines)"
 docker run -d --name x "$IMG"
 docker run --rm "$IMG" cat /f > "$T/f" 2>&1
@@ -110,12 +110,39 @@ docker run --rm "$IMG" cmd 1>/dev/null
 FIX
   got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
   st "the guard names a stdout-only redirect of docker logs and docker run" "$got" "./fixture4.sh:1 ./fixture4.sh:2 ./fixture4.sh:3 ./fixture4.sh:4 ./fixture4.sh:5"
+  # ... and the stderr of a run or log read whose stdout goes into a test, a count, the filter or a capture: docker logs
+  # replays the container's stderr and an attached docker run passes it through, so it reaches the job log unfiltered
+  # unless it is sent along (2>&1) or away (2> /dev/null, 2> a file under $T); and 2> X 2>&1, which sends stdout away
+  # with it only in appearance, isn't quiet
+  G=$(mktemp -d); cat > "$G/fixture5.sh" <<'FIX'
+docker logs "$N" | grep -q x && echo y
+n=$(docker logs "$N" | grep -c x || true); echo "$n"
+B=$(docker logs "$N" | wc -l | tr -d " ")
+docker run --rm "$IMG" x | grep -q y
+docker logs "$N" | ready_before_refresh
+docker logs "$N" | filter_log_lines
+echo "n: $(docker logs "$N" | filter_log_lines)"
+x=$(docker run --rm "$IMG" x | sort); bad "x: $(printf '%s\n' "$x" | filter_log_lines)"
+docker logs "$N" 2>/dev/null 2>&1
+docker logs "$N" | grep x 2>&1 | filter_log_lines
+x=$(docker logs "$N" >/dev/null)
+docker logs "$N" >/dev/null | filter_log_lines
+docker logs "$N" 2>&1 | grep -q x && echo y
+docker logs "$N" 2>/dev/null | grep -q x && echo y
+n=$(docker logs "$N" 2>&1 | grep -c x || true); echo "$n"
+docker logs "$N" 2>&1 | filter_log_lines
+docker logs "$N" 2> "$T/e" | filter_log_lines
+x=$(docker run --rm "$IMG" x 2>&1 | sort); bad "x: $(printf '%s\n' "$x" | filter_log_lines)"
+docker logs "$N" >/dev/null 2>&1
+FIX
+  got=$(python3 -I "$D/lib/log-guard.py" "$G"); rm -rf "$G"
+  st "the guard names the stderr of a run or log read piped into a test, a count, the filter or a capture, and 2> X 2>&1" "$got" "./fixture5.sh:1 ./fixture5.sh:2 ./fixture5.sh:3 ./fixture5.sh:4 ./fixture5.sh:5 ./fixture5.sh:6 ./fixture5.sh:7 ./fixture5.sh:8 ./fixture5.sh:9 ./fixture5.sh:10 ./fixture5.sh:11 ./fixture5.sh:12"
   # sourced by a script whose own first argument is --self-test (crl-restart-ready.sh), the lib must only define the
   # filter: running its self-test there would exit before that script's own checks
   if [ -z "${LOG_FILTER_NESTED:-}" ]; then
     out=$(LOG_FILTER_NESTED=1 bash -c '. "$1" --self-test >/dev/null 2>&1; type filter_log_lines >/dev/null && echo sourced-ok' _ "$0")
     st "sourced with --self-test as the caller's argument, it defines the filter and runs nothing" "$out" "sourced-ok"
   fi
-  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 15"; exit 1; }
-  echo "PASS self-test: 15/15"; exit 0
+  [ "$f" = 0 ] || { echo "FAIL self-test: $f of 16"; exit 1; }
+  echo "PASS self-test: 16/16"; exit 0
 fi
