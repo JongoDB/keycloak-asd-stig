@@ -343,6 +343,24 @@ try:
 except (IndexError, KeyError):
     ok, d = False, "the current shape is absent"
 check("fix: the tenant-MFA condition DISABLED (an emergency stop) -> kept DISABLED, the sub-flow raised to REQUIRED (no sign-in skips the factor)", ok, d)
+# the provider-MFA condition is the outer sub-flow's ONLY condition: with it gone or DISABLED, a CONDITIONAL sub-flow
+# would be skipped and nobody would meet a factor - so --fix raises the sub-flow to REQUIRED, whatever its requirement
+# was, and never adds the condition back
+def drop_cond(k):
+    k.flows[EVERYONE] = [e for e in k.flows[EVERYONE] if e["providerId"] != M.IDP_MFA_COND]
+for name, mut in (("the condition deleted (a console edit)", drop_cond),
+                  ("the condition deleted and the sub-flow DISABLED", lambda k: (drop_cond(k), ex(k, M.POST_BROKER, "SUB:" + EVERYONE).update(requirement="DISABLED"))),
+                  ("the condition DISABLED and the sub-flow DISABLED", lambda k: (cond(k).update(requirement="DISABLED"), ex(k, M.POST_BROKER, "SUB:" + EVERYONE).update(requirement="DISABLED"))),
+                  ("the condition DISABLED beside another, enabled condition (the sub-flow would run on that one alone)",
+                   lambda k: (cond(k).update(requirement="DISABLED"), k.add_exec(EVERYONE, "conditional-user-role", "REQUIRED")))):
+    kc = current(); mut(kc)
+    d = M.idp_mfa_drift(kc, "entra", [T1]); done = M.fix_idp_mfa(kc, "entra", [T1])
+    kept = [x for x, r in kids(kc, EVERYONE)]
+    check("fix: %s -> drift reported, the sub-flow raised to REQUIRED, the condition not re-added or re-enabled" % name,
+          bool(d) and ex(kc, M.POST_BROKER, "SUB:" + EVERYONE)["requirement"] == "REQUIRED" and admin_still_strict(kc)
+          and (M.IDP_MFA_COND not in kept or dict(kids(kc, EVERYONE))[M.IDP_MFA_COND] == "DISABLED"),
+          (done, kids(kc, M.POST_BROKER)[:1], kids(kc, EVERYONE)))
+
 kc = current(tenants=(T1, T2))
 done = M.fix_idp_mfa(kc, "entra", [T1, T3])
 check("fix: live trusts T1+T2, config T1+T3 -> narrowed to T1 (T2 dropped, T3 NOT added)", M.live_idp_mfa(kc) == ("entra", [T1]), (done, M.live_idp_mfa(kc)))
