@@ -233,8 +233,9 @@ def new_shape(outer="CONDITIONAL", cond="REQUIRED", adm="CONDITIONAL", acond="RE
     return mfa_export(flows, amr)
 
 
-def old_shape(drop=()):
-    xs = [ex(ACOND, "REQUIRED", 10), ex(COND, "REQUIRED", 20, "cfg-mfa"), ex(GATE, "REQUIRED", 30), ex(OTP, "REQUIRED", 40)]
+def old_shape(drop=(), cond_first=False, acond="REQUIRED", otp="REQUIRED"):
+    xs = [ex(ACOND, acond, 20 if cond_first else 10), ex(COND, "REQUIRED", 10 if cond_first else 20, "cfg-mfa"),
+          ex(GATE, "REQUIRED", 30), ex(OTP, otp, 40)]
     return mfa_export({PB: [sub(PREV, "CONDITIONAL", 10), ex("idp-require-admin-attribute-match", "REQUIRED", 20)],
                        PREV: [x for x in xs if x["authenticator"] not in drop]})
 
@@ -266,9 +267,12 @@ for i, (label, kw) in enumerate((("the nested administrators' sub-flow DISABLED"
     rc, st, ev = mfa_status("mfa-weak-%d" % i, new_shape(**kw))
     t("the new shape with %s: idp.admin_mfa_trust fails" % label, rc == 0 and st == "fail" or print("      " + str((st, ev[:200]))))
 
-rc, st, ev = mfa_status("mfa-old-no-refusal", old_shape(drop=(GATE,)))
-t("the administrators-only sub-flow without the refusal: idp.admin_mfa_trust fails",
-  rc == 0 and st == "fail" or print("      " + str((st, ev[:200]))))
+for i, (label, kw) in enumerate((("without the refusal", {"drop": (GATE,)}),
+                                 ("with the condition BEFORE the administrator condition", {"cond_first": True}),
+                                 ("with the administrator condition DISABLED", {"acond": "DISABLED"}),
+                                 ("with the OTP form ALTERNATIVE", {"otp": "ALTERNATIVE"}))):
+    rc, st, ev = mfa_status("mfa-old-weak-%d" % i, old_shape(**kw))
+    t("the administrators-only sub-flow %s: idp.admin_mfa_trust fails" % label, rc == 0 and st == "fail" or print("      " + str((st, ev[:200]))))
 
 rc, none = assess("no-idp", variant(link=False, idp=False))
 t("assess finishes on an export with no identity provider", rc == 0 and bool(none))
