@@ -689,6 +689,19 @@ def fix_idp_mfa(kc, alias, tenants):
             done.append("condition reset to trust %s, amr mfa only, no acr" % (keep or "no tenant"))
     return done
 
+def _previous_asks(kc, top):
+    """The administrators-only sub-flow still asks for a second factor: present, CONDITIONAL with an enabled condition
+    (or REQUIRED), and holding a REQUIRED refusal or OTP form."""
+    for e in top:
+        if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_PREVIOUS:
+            r = e.get("requirement")
+            if r not in ("CONDITIONAL", "REQUIRED"):
+                return False
+            kids = [(_key(x), x.get("requirement")) for x in _own(kc, POST_BROKER_PREVIOUS) or []]
+            gated = r == "REQUIRED" or any(k.startswith("conditional-") and q != "DISABLED" for k, q in kids)
+            return gated and any(k in (ADMIN_GATE, OTP_FORM) and q == "REQUIRED" for k, q in kids)
+    return False
+
 def _sub_complete(kc):
     """The new sub-flow's administrators' refusal is in place: its nested sub-flow (CONDITIONAL or REQUIRED) holds the
     administrator condition and the refusal, each REQUIRED, ahead of the OTP form. Until then it must not run - an
@@ -720,21 +733,22 @@ def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
     An earlier shape becomes this one IN PLACE and never weaker: the new sub-flow is built DISABLED, complete, and only
     then made CONDITIONAL, while the administrators-only sub-flow it replaces still runs; that one is deleted last. An
     existing new sub-flow that isn't complete (as a rollback with an earlier tool leaves it) is DISABLED first, but
-    only while the administrators-only sub-flow still runs; otherwise it keeps its requirement while it's rebuilt."""
+    only while the administrators-only sub-flow still asks for a factor; otherwise it keeps its requirement while it's
+    rebuilt."""
     if not tenant:
         raise RuntimeError("post broker flow needs the tenant id")
     # FIRST, before any other write: an existing new sub-flow that isn't complete (a rollback with an earlier tool
     # empties it but leaves it CONDITIONAL) is DISABLED while it's rebuilt - but ONLY while the administrators-only
-    # sub-flow still runs beside it, so a second factor is still asked for throughout. Once that one is gone (after the
-    # migration, a console edit), the new sub-flow is the only one asking, so it keeps its requirement: every rebuild
-    # write only adds to it. A complete one always keeps running.
+    # sub-flow still asks for a factor beside it (_previous_asks: CONDITIONAL with an enabled condition, or REQUIRED,
+    # and a REQUIRED refusal or OTP form; Keycloak ignores an ALTERNATIVE one beside REQUIRED siblings). Otherwise -
+    # it's gone (after the migration), ALTERNATIVE, DISABLED or emptied by a console edit - the new sub-flow may be the
+    # only one asking, so it keeps its requirement: every rebuild write only adds to it. A complete one always keeps
+    # running.
     if any(f["alias"] == POST_BROKER for f in kc.api("GET", "/authentication/flows")):
         top = _own(kc, POST_BROKER)
-        previous_runs = any(e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_PREVIOUS
-                            and e.get("requirement") != "DISABLED" for e in top)
         for e in top:
             if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB and e.get("requirement") != "DISABLED" \
-                    and previous_runs and not _sub_complete(kc):
+                    and _previous_asks(kc, top) and not _sub_complete(kc):
                 _put_req(kc, POST_BROKER, e, "DISABLED")
     # every brokered sign-in, through a new or an EXISTING link, must come from `alias` in `tenant` and carry the
     # admin-set entra_oid: a link someone else made (a delegate via the admin API, the user via the account console)
