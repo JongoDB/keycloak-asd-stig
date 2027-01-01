@@ -423,6 +423,14 @@ for name, mut in (("the condition deleted (a console edit)", drop_cond),
           and (M.IDP_MFA_COND not in kept or dict(kids(kc, EVERYONE))[M.IDP_MFA_COND] == "DISABLED"),
           (done, kids(kc, M.POST_BROKER)[:1], kids(kc, EVERYONE)))
 
+# what --fix reports names the cause it found: deleted, or DISABLED
+for name, mut, says, never in (("deleted", drop_cond, "deleted", "is DISABLED"),
+                               ("DISABLED", lambda k: cond(k).update(requirement="DISABLED"), "DISABLED", "deleted")):
+    kc = current(); mut(kc); done = M.fix_idp_mfa(kc, "entra", [T1])
+    line = [d for d in done if d.startswith("the sub-flow")]
+    check("fix: the provider-MFA condition %s -> the report line says %s" % (name, says),
+          len(line) == 1 and says in line[0] and never not in line[0], done)
+
 kc = current(tenants=(T1, T2))
 done = M.fix_idp_mfa(kc, "entra", [T1, T3])
 check("fix: live trusts T1+T2, config T1+T3 -> narrowed to T1 (T2 dropped, T3 NOT added)", M.live_idp_mfa(kc) == ("entra", [T1]), (done, M.live_idp_mfa(kc)))
