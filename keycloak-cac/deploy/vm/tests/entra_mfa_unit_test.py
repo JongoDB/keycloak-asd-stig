@@ -218,11 +218,12 @@ PREV = [("conditional-stig-administrator", "REQUIRED", None), (M.IDP_MFA_COND, "
 check("the post-broker sub-flow is the one for every provider sign-in: %r" % EVERYONE, M.POST_BROKER_SUB == EVERYONE, M.POST_BROKER_SUB)
 
 # ---- migration, never weaker
-def partial(kind):
-    """An existing new sub-flow, still CONDITIONAL, that isn't complete: None = emptied (what a rollback with the
-    previous tool leaves); otherwise holding the condition and the OTP form with the nested sub-flow wrong in one way."""
+def partial(kind, outer="CONDITIONAL"):
+    """An existing new sub-flow, running (CONDITIONAL, or `outer`), that isn't complete: None = emptied (what a rollback
+    with the previous tool leaves); otherwise holding the condition and the OTP form with the nested sub-flow wrong in
+    one way."""
     def add(kc):
-        kc.add_exec(M.POST_BROKER, sub=EVERYONE, req="CONDITIONAL")
+        kc.add_exec(M.POST_BROKER, sub=EVERYONE, req=outer)
         if kind is None:
             return
         kc.add_exec(EVERYONE, M.IDP_MFA_COND, "REQUIRED", cfg=M.idp_mfa_cfg("entra", [T1]))
@@ -230,7 +231,8 @@ def partial(kind):
             kc.add_exec(EVERYONE, "auth-otp-form", "REQUIRED"); kc.add_exec(EVERYONE, sub=ADMINS, req="CONDITIONAL")
         else:
             kc.add_exec(EVERYONE, sub=ADMINS, req="DISABLED" if kind == "DISABLED" else "CONDITIONAL"); kc.add_exec(EVERYONE, "auth-otp-form", "REQUIRED")
-        kc.add_exec(ADMINS, "conditional-stig-administrator", "REQUIRED")
+        if kind != "without the administrator condition":
+            kc.add_exec(ADMINS, "conditional-stig-administrator", "REQUIRED")
         if kind != "without the refusal":
             kc.add_exec(ADMINS, "stig-admin-second-factor-required", "REQUIRED")
     return add
@@ -241,7 +243,11 @@ for name, sk, extra in (("the previous shape (an administrators-only sub-flow)",
                          "previous tool leaves)", PREV, partial(None)),
                         ("the previous shape beside a new sub-flow whose nested sub-flow is after the OTP form", PREV, partial("after the OTP form")),
                         ("the previous shape beside a new sub-flow whose nested sub-flow is DISABLED", PREV, partial("DISABLED")),
-                        ("the previous shape beside a new sub-flow whose nested sub-flow lacks the refusal", PREV, partial("without the refusal"))):
+                        ("the previous shape beside a new sub-flow whose nested sub-flow lacks the refusal", PREV, partial("without the refusal")),
+                        ("the previous shape beside a new sub-flow whose nested sub-flow lacks the administrator condition", PREV,
+                         partial("without the administrator condition")),
+                        ("the previous shape beside an incomplete new sub-flow that is REQUIRED (its nested sub-flow DISABLED)", PREV,
+                         partial("DISABLED", outer="REQUIRED"))):
     early = []; kc = base_realm(sk)
     if extra:
         extra(kc)
@@ -293,6 +299,18 @@ for name, mut in (("the administrator condition deleted from the nested sub-flow
     r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
     check("re-run entra-mfa after the migration, %s: somebody still meets a factor after EVERY write, and it ends current" % name,
           was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
+
+# an interrupted migration: the administrators-only sub-flow still runs beside a COMPLETE new one. The new one keeps
+# running through a re-run - disabling it would take the second factor away from everyone but administrators
+kc = base_realm(PREV); current_into = base_realm(PREV); quiet(M.post_broker_flow, current_into, "entra", T1, [T1])
+kc.flows[EVERYONE] = [dict(e) for e in current_into.flows[EVERYONE]]; kc.flows[ADMINS] = [dict(e) for e in current_into.flows[ADMINS]]
+kc.cfgs.update(current_into.cfgs); kc.add_exec(M.POST_BROKER, sub=EVERYONE, req="CONDITIONAL")
+off = []
+kc.watch = lambda method, p: None if dict(kids(kc, M.POST_BROKER)).get("SUB:" + EVERYONE) in ("CONDITIONAL", "REQUIRED") \
+    else off.append((method, p, kids(kc, M.POST_BROKER)))
+r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+check("re-run entra-mfa after an interrupted migration (the administrators-only sub-flow beside a complete new one): the new "
+      "one is never DISABLED, and it ends current", not off and not isinstance(r, BaseException) and is_current(kc), (len(off), off[:1]))
 
 # the administrators-only sub-flow still present but DISABLED (a console edit), beside an incomplete new sub-flow that
 # runs: the new one is then the only one asking for a factor, so the re-run must not disable it either
