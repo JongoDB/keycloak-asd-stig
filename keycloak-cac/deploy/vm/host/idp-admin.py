@@ -718,17 +718,22 @@ def post_broker_flow(kc, alias="entra", tenant=None, mfa_tenants=()):
     provider's single factor. Then the concurrent-session limit, for everyone.
     An earlier shape becomes this one IN PLACE and never weaker: the new sub-flow is built DISABLED, complete, and only
     then made CONDITIONAL, while the administrators-only sub-flow it replaces still runs; that one is deleted last. An
-    existing new sub-flow that isn't complete (as a rollback with an earlier tool leaves it) is DISABLED first."""
+    existing new sub-flow that isn't complete (as a rollback with an earlier tool leaves it) is DISABLED first, but
+    only while the administrators-only sub-flow still runs; otherwise it keeps its requirement while it's rebuilt."""
     if not tenant:
         raise RuntimeError("post broker flow needs the tenant id")
-    # FIRST, before any other write: an existing new sub-flow keeps running while it's rebuilt only if it is already
-    # complete; an incomplete one (a rollback with an earlier tool empties it but leaves it CONDITIONAL) is DISABLED.
-    # It can only exist while the administrators-only sub-flow does (that one is deleted last), so disabling it is
-    # never weaker than before the change.
+    # FIRST, before any other write: an existing new sub-flow that isn't complete (a rollback with an earlier tool
+    # empties it but leaves it CONDITIONAL) is DISABLED while it's rebuilt - but ONLY while the administrators-only
+    # sub-flow still runs beside it, so a second factor is still asked for throughout. Once that one is gone (after the
+    # migration, a console edit), the new sub-flow is the only one asking, so it keeps its requirement: every rebuild
+    # write only adds to it. A complete one always keeps running.
     if any(f["alias"] == POST_BROKER for f in kc.api("GET", "/authentication/flows")):
-        for e in _own(kc, POST_BROKER):
+        top = _own(kc, POST_BROKER)
+        previous_runs = any(e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_PREVIOUS
+                            and e.get("requirement") != "DISABLED" for e in top)
+        for e in top:
             if e.get("authenticationFlow") and e.get("displayName") == POST_BROKER_SUB and e.get("requirement") != "DISABLED" \
-                    and not _sub_complete(kc):
+                    and previous_runs and not _sub_complete(kc):
                 _put_req(kc, POST_BROKER, e, "DISABLED")
     # every brokered sign-in, through a new or an EXISTING link, must come from `alias` in `tenant` and carry the
     # admin-set entra_oid: a link someone else made (a delegate via the admin API, the user via the account console)
