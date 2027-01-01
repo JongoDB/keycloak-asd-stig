@@ -147,8 +147,10 @@ def kids(kc, alias):
     return [(("SUB:" + e["sub"]) if e["sub"] else e["providerId"], e["requirement"]) for e in kc.flows.get(alias, [])]
 
 def admin_still_strict(kc):
-    """True if an administrator whose token does not vouch for MFA still meets a second factor and is refused without
-    an enrolled one: the previous administrators-only sub-flow intact, or the new shape intact"""
+    """True if an administrator whose token does not vouch for MFA still meets a second factor (a REQUIRED OTP form):
+    the previous administrators-only sub-flow with an enabled condition and that form, or the new shape intact. Only
+    the new shape's branch also checks the refusal of an administrator with no enrolled factor: the previous branch
+    doesn't, and the older start (no refusal) has none to check"""
     top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
     if top.get(PREVIOUS) == "CONDITIONAL":
         k = kids(kc, PREVIOUS)      # as before this change: a condition left (one fewer runs it for MORE sign-ins), the OTP form
@@ -258,7 +260,7 @@ for name, sk, extra in (("the previous shape (an administrators-only sub-flow)",
     check("migrate %s: ends in the current shape (the condition, the nested administrators' step, the OTP form)" % name,
           not isinstance(r, BaseException) and is_current(kc),
           (repr(r)[:80] if isinstance(r, BaseException) else "", kids(kc, M.POST_BROKER), kids(kc, EVERYONE), kids(kc, ADMINS)))
-    check("... after EVERY write an administrator whose token does not vouch still meets a factor, refused without one",
+    check("... after EVERY write an administrator whose token does not vouch still meets a factor (the refusal: the next check)",
           not bad and len(kc.writes) > 0, bad[:2] or "%d writes" % len(kc.writes))
     check("... and the new sub-flow never runs before its nested administrators' refusal sits ahead of the OTP form",
           not early, early[:1])
