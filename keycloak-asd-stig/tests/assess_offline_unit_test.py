@@ -262,7 +262,7 @@ for i, (label, kw) in enumerate((("the nested administrators' sub-flow DISABLED"
                   ("the outer sub-flow DISABLED", {"outer": "DISABLED"}),
                   ("the condition DISABLED", {"cond": "DISABLED"}),
                   ("the condition accepting amr pwd", {"amr": "mfa##pwd"}),
-                  ("the nested sub-flow after the OTP form (the form could enrol an administrator first)", {"adm_after_otp": True}),
+                  ("the nested sub-flow after the OTP form (the form could enroll an administrator first)", {"adm_after_otp": True}),
                   ("the administrator condition and the refusal a level below the nested sub-flow", {"deeper": True}))):
     rc, st, ev = mfa_status("mfa-weak-%d" % i, new_shape(**kw))
     t("the new shape with %s: idp.admin_mfa_trust fails" % label, rc == 0 and st == "fail" or print("      " + str((st, ev[:200]))))

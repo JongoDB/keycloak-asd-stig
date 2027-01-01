@@ -5,7 +5,8 @@ call, no root, runs anywhere.
 The post-broker shape under test: ONE conditional sub-flow for every identity-provider sign-in, gated on the
 provider-MFA condition (the sign-in's token does not vouch for MFA), holding a nested administrators-only step (the
 administrator condition and the refusal of an administrator with no enrolled factor) and then the OTP form - so a
-non-administrator is asked for an OTP, or to enrol one, where only an administrator was before.
+non-administrator meets the OTP form, where only an administrator did before. (That one with no OTP is then offered
+enrollment is expected of Keycloak's OTP form; it isn't tested here.)
 
   - migration: the previous shape (an administrators-only sub-flow), the live shape before it (conditional-user-attribute
     on a stored entra_amr) and an older one (conditional-user-role, no refusal) all become the current shape IN PLACE;
@@ -165,7 +166,7 @@ def admin_still_strict(kc):
 def new_one_complete(kc):
     """False if the new sub-flow runs (CONDITIONAL or REQUIRED) before it is complete: its nested administrators'
     sub-flow (the administrator condition and the refusal, each REQUIRED) not yet ahead of the OTP form - an
-    administrator with no factor could then enrol one, and a later refusal would pass"""
+    administrator with no factor could then enroll one, and a later refusal would pass"""
     top = {e["sub"]: e["requirement"] for e in kc.flows.get(M.POST_BROKER, []) if e["sub"]}
     if top.get(EVERYONE) not in ("CONDITIONAL", "REQUIRED"):
         return True
