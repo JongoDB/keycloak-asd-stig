@@ -382,6 +382,26 @@ check("re-run entra-mfa with the administrators-only sub-flow REQUIRED but its O
       "one: somebody is still asked for a factor after EVERY write, and it ends current",
       was and not gap and not isinstance(r, BaseException) and is_current(kc), (was, len(gap), gap[:1]))
 
+# the administrators-only sub-flow still asks through its OTP form, beside an incomplete new one - with its refusal
+# DISABLED, or REQUIRED with no enabled condition: the new one is disabled while it's rebuilt, and never runs incomplete
+for name, mut in (("CONDITIONAL with its refusal DISABLED (the OTP form kept)",
+                   lambda k: [e for e in k.flows[PREVIOUS] if e["providerId"] == "stig-admin-second-factor-required"][0].update(requirement="DISABLED")),
+                  ("REQUIRED with every condition DISABLED (the OTP form kept)",
+                   lambda k: ([e for e in k.flows[M.POST_BROKER] if e["sub"] == PREVIOUS][0].update(requirement="REQUIRED"),
+                              [e.update(requirement="DISABLED") for e in k.flows[PREVIOUS] if (e["providerId"] or "").startswith("conditional-")]))):
+    kc = base_realm(PREV); partial("DISABLED")(kc); mut(kc)
+    early = []; gap = []
+    def w(method, p, kc=kc, early=early, gap=gap):
+        if not somebody_meets_factor(kc):
+            gap.append((method, p))
+        if not new_one_complete(kc):
+            early.append((method, p, kids(kc, EVERYONE)))
+    kc.watch = w
+    r, out = quiet(M.post_broker_flow, kc, "entra", T1, [T1])
+    check("re-run entra-mfa with the administrators-only sub-flow %s beside an incomplete new one: the new one never runs "
+          "incomplete, somebody is always asked for a factor, and it ends current" % name,
+          not early and not gap and not isinstance(r, BaseException) and is_current(kc), (len(early), early[:1], len(gap)))
+
 # the administrators-only sub-flow REQUIRED (it still asks) beside an incomplete new sub-flow: the new one is disabled
 # while it's rebuilt, as beside a CONDITIONAL one - it never runs incomplete
 kc = base_realm(PREV); partial("DISABLED")(kc)
