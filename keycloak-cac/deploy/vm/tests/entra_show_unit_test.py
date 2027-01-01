@@ -82,7 +82,9 @@ class FakeKC:
 
 def run(argv, kc, lock):
     """parse + run_command as the host's __main__ does; (exit code, combined output). Never raises."""
-    M.KC = lambda: kc; M.LOCK = lock
+    # as on the IdP host: a config present, so run_command takes the lock for any command not in READ_ONLY_COMMANDS
+    # (with no config it runs every command unlocked, and the lock check below would prove nothing)
+    M.KC = lambda: kc; M.LOCK = lock; M.CFG = dict(M.CFG or {}, CAC_PUBLIC_URL="https://idp.example.test")
     out = io.StringIO(); code = 0
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
