@@ -285,25 +285,43 @@ with sync_playwright() as pw:
     ctx.close()
 
     # [claim] a card no account uses: the claim page, a create with the claim, the card signs in, the claim once only
-    def token():
-        st_, t_ = raw("POST", "/realms/master/protocol/openid-connect/token", urllib.parse.urlencode({
-            "grant_type": "client_credentials", "client_id": "stig-automation", "client_secret": os.environ["AUTOMATION_SECRET"]}).encode(),
+    MODE["m"] = "on"                                             # [hang] left the card port hanging
+    def token(realm="master", client="stig-automation", secret=None):
+        st_, t_ = raw("POST", "/realms/%s/protocol/openid-connect/token" % realm, urllib.parse.urlencode({
+            "grant_type": "client_credentials", "client_id": client, "client_secret": secret or os.environ["AUTOMATION_SECRET"]}).encode(),
             {"Content-Type": "application/x-www-form-urlencoded"})
         return json.loads(t_)["access_token"]
-    def admin(method, path, body=None):
+    def admin(method, path, body=None, tok=None):
         return raw(method, "/admin/realms/%s%s" % (REALM, path), json.dumps(body).encode() if body is not None else None,
-                   {"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+                   {"Authorization": "Bearer " + (tok or token()), "Content-Type": "application/json"})
     CB, REQ = "https://%s:%d/claim-app/cb" % (HOST, PORT), "https://%s:%d/claim-app/request" % (HOST, PORT)
     st, t = admin("GET", "")
     attrs = dict(json.loads(t).get("attributes") or {}) if st == 200 else {}
     attrs.update({"stig.card-claim.enabled": "true", "stig.card-claim.clients": "claim-app", "stig.accounts.card-attribute": "cac_edipi"})
     s1, _ = admin("PUT", "", {"attributes": attrs})
     s2, _ = admin("POST", "/clients", {"clientId": "claim-app", "publicClient": True, "standardFlowEnabled": True, "redirectUris": [CB],
-                                      "attributes": {"stig.card-claim.request-url": REQ, "stig.card-claim.redeemers": "stig-automation",
+                                      "attributes": {"stig.card-claim.request-url": REQ, "stig.card-claim.redeemers": "claim-admin",
                                                      "pkce.code.challenge.method": "S256"}})
     s3, _ = admin("POST", "/groups", {"name": "claim-test"})
-    check("[claim] setup: claims on in the realm, a test client naming its request page and redeemer, a group",
-          st == 200 and s1 == 204 and s2 in (201, 409) and s3 in (201, 409), "HTTP %s %s %s %s" % (st, s1, s2, s3))
+    # the caller stig-accounts serves: a user manager of THIS realm (realm-management query-users), here a service
+    # account client with query-users and manage-users (which covers the test group's membership); the redeemer above
+    CLAIM_SECRET = os.urandom(24).hex()
+    s4, _ = admin("POST", "/clients", {"clientId": "claim-admin", "publicClient": False, "serviceAccountsEnabled": True,
+                                       "standardFlowEnabled": False, "secret": CLAIM_SECRET})
+    s5 = s6 = None
+    try:
+        ca = json.loads(admin("GET", "/clients?clientId=claim-admin")[1])[0]["id"]
+        sa = json.loads(admin("GET", "/clients/%s/service-account-user" % ca)[1])["id"]
+        rmid = json.loads(admin("GET", "/clients?clientId=realm-management")[1])[0]["id"]
+        roles = [r for r in json.loads(admin("GET", "/clients/%s/roles" % rmid)[1]) if r["name"] in ("query-users", "manage-users")]
+        s5, _ = admin("POST", "/users/%s/role-mappings/clients/%s" % (sa, rmid), roles)
+        s6 = len(roles)
+    except Exception as e:
+        print("      (claim-admin setup: %s)" % cut_filtered(e, 80))
+    check("[claim] setup: claims on in the realm, a test client naming its request page and redeemer, a group, the redeemer's service account",
+          st == 200 and s1 == 204 and s2 in (201, 409) and s3 in (201, 409) and s4 in (201, 409) and s5 == 204 and s6 == 2,
+          "HTTP %s %s %s %s %s %s roles=%s" % (st, s1, s2, s3, s4, s5, s6))
+    CT = token(REALM, "claim-admin", CLAIM_SECRET)
     cf = E.Flow(argparse.Namespace(url=BASE, realm=REALM, client="claim-app", redirect=CB, admin_url=None, client_secret=None, cacert=a.cacert))
     unmapped = [{"origin": "https://%s:%d" % (HOST, CARD_PORT), "certPath": a.certs + "/unmapped.crt", "keyPath": a.certs + "/unmapped.key"}]
     ctx = br.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, client_certificates=unmapped)
@@ -330,7 +348,7 @@ with sync_playwright() as pw:
           href is not None and "%s://%s%s" % (q.scheme, q.netloc, q.path) == REQ and re.fullmatch(r"[A-Za-z0-9_-]{43}", claim) is not None,
           "page=%s claim=%s" % ("%s://%s%s" % (q.scheme, q.netloc, q.path) if href else None, "well-formed" if re.fullmatch(r"[A-Za-z0-9_-]{43}", claim) else "absent"))
     person = {"email": "claim.holder@lab.test.mil", "firstName": "Claim", "lastName": "Holder", "group": "/claim-test", "signIn": "cac"}
-    st, t = admin("POST", "/stig-accounts/users", dict(person, username="claim.holder", cardClaim=claim))
+    st, t = admin("POST", "/stig-accounts/users", dict(person, username="claim.holder", cardClaim=claim), tok=CT)
     body = json.loads(t) if t.startswith("{") else {}
     check("[claim] a create with the claim and no card number: 201, the card bound (masked)",
           st == 201 and str(body.get("card", "")).endswith("8888"), "HTTP %s card=%s %s" % (st, body.get("card"), cut_filtered(body.get("error", ""), 80)))
@@ -347,7 +365,7 @@ with sync_playwright() as pw:
         print("      (card sign-in: %s)" % cut_filtered(e, 80))
     check("[claim] ... and that card then signs in", ok, cut_filtered(page.url, 80))
     ctx.close()
-    st, t = admin("POST", "/stig-accounts/users", dict(person, username="claim.again", email="claim.again@lab.test.mil", cardClaim=claim))
+    st, t = admin("POST", "/stig-accounts/users", dict(person, username="claim.again", email="claim.again@lab.test.mil", cardClaim=claim), tok=CT)
     check("[claim] the same claim a second time: 410, and no second account", st == 410 and admin("GET", "/users?username=claim.again&exact=true")[1].strip() == "[]",
           "HTTP %s" % st)
     br.close()
