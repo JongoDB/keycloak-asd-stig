@@ -11,7 +11,8 @@ IMG="${1:?image}"; SHOTS="${2:-}"; TAG="${3:-}"; ROOT="$(cd "$(dirname "$0")/../
 PW="${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright/python:v1.49.1-noble@sha256:42e251ec3238672c931be6c3565ff279690ae072c3e22058128d0412494f6866}"
 T="$(mktemp -d)"; NAME="kcc-card-signin-$$"; SECRET="$(openssl rand -hex 24)"
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$T"; }; trap cleanup EXIT
-docker run -d --name "$NAME" -e CAC_LAB_MODE=true -e KC_DB=dev-file -e CAC_AUTH_MODE=cac_or_mfa -e STIG_CARD_PORT=8444 \
+# CAC_USERNAME_SOURCE=edipi: cards map by the EDIPI, as on the host, so the [claim] check's claim carries an EDIPI
+docker run -d --name "$NAME" -e CAC_LAB_MODE=true -e KC_DB=dev-file -e CAC_AUTH_MODE=cac_or_mfa -e CAC_USERNAME_SOURCE=edipi -e STIG_CARD_PORT=8444 \
   -e CAC_PUBLIC_URL="https://localhost:8443" -e KC_BOOTSTRAP_ADMIN_USERNAME=bootstrap \
   -e KC_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 16)" -e CAC_AUTOMATION_SECRET="$SECRET" "$IMG" >/dev/null
 for i in $(seq 1 120); do
@@ -37,7 +38,7 @@ for t in ("stig-present-card.ftl", "stig-card-signin.ftl"):
 sys.exit(0 if all(res) else 1)
 PY
 L=/opt/keycloak/data/cac/lab
-for f in ca/root.crt users/doe.john.crt users/doe.john.key; do docker exec "$NAME" cat "$L/$f" > "$T/$(basename "$f")"; done
+for f in ca/root.crt users/doe.john.crt users/doe.john.key users/unmapped.crt users/unmapped.key; do docker exec "$NAME" cat "$L/$f" > "$T/$(basename "$f")"; done
 chmod 0644 "$T"/*; chmod 0755 "$T"
 MS=(); SA=()
 if [ -n "$SHOTS" ]; then mkdir -p "$SHOTS"; chmod 0777 "$SHOTS"; MS=(-v "$(cd "$SHOTS" && pwd):/shots"); SA=(--shots /shots --tag "$TAG"); fi
