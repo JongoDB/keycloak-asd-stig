@@ -362,6 +362,20 @@ final class AccountsPolicy {
         if (n.isEmpty() || n.length() > 300 || n.indexOf('<') >= 0 || n.indexOf('>') >= 0) return null;
         return n;
     }
+    /** A create's "cardClaim" (the id a card claim page handed the application, in place of the card's number): why it
+     *  is refused, as the 400's text, or null when there is none or it may go on to be redeemed. Only with signIn "cac",
+     *  never together with "edipi", and only a well-formed id. */
+    static String cardClaimRefusal(Object cardClaim, Object edipi, java.util.List<String> methods) {
+        if (cardClaim == null) return null;
+        if (!(cardClaim instanceof String id)) return "cardClaim must be a string";
+        if (edipi != null) return "cardClaim and edipi are exclusive: give one";
+        if (methods == null || !methods.equals(java.util.List.of(SIGN_IN_CARD))) return "cardClaim is only for signIn " + SIGN_IN_CARD;
+        if (!CardClaim.wellFormed(id)) return "cardClaim is not a card claim id";
+        return null;
+    }
+    /** The 410 of a create or hold whose claim cannot be used: one message for every cause (expired, unknown, another
+     *  realm, a caller that does not redeem for the claim's client, claims off), never saying whether a claim existed. */
+    static final String CLAIM_GONE = "the card proof has expired: ask the person to present their card again";
     /** The 409 of a card create: one message whichever of username, e-mail address or card is taken. */
     static final String CARD_CONFLICT = "username, e-mail address or card already in use";
     /** The rate window in seconds: a sliding hour (a slot frees itself this long after it was claimed). */
@@ -371,6 +385,9 @@ final class AccountsPolicy {
     /** At most this many of EACH portal write (reset-otp, reset-password, unlock, logout, link-cac) per caller in any
      *  60 minutes: a stolen page session cannot sweep a tree at once. */
     static final int PORTAL_OPS_PER_HOUR = 100;
+    /** At most this many card-claim holds per caller in any 60 minutes, refused or not (a leaked id cannot be kept alive
+     *  in bulk). */
+    static final int CARD_CLAIM_HOLDS_PER_HOUR = 60;
     /** At most this many status calls per caller in any 60 seconds (a page of up to STATUS_MAX counts once). */
     static final int STATUS_PER_MINUTE = 60;
     /** At most this many accounts in one status request (GET stig-accounts/users/status?id=...). */
